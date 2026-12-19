@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PC-PE Foco (Agente) — Trilha Pedagógica & 90%+</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #0f1115; --panel: #171a21; --panel-2: #1f242e; --text: #e6e9ef;
+      --muted: #9aa3b2; --accent: #3b82f6; --ok: #22c55e; --warn: #eab308; --bad: #ef4444;
+      --border: #2b313e;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .header-left { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .sync-pill {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    }
+    .sync-pill.ok { color: #86efac; border-color: rgba(34,197,94,.35); background: rgba(34,197,94,.12); }
+    .sync-pill.saving { color: #fde047; border-color: rgba(234,179,8,.4); background: rgba(234,179,8,.12); }
+    .sync-pill.err { color: #fca5a5; border-color: rgba(239,68,68,.4); background: rgba(239,68,68,.14); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    button.active, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.disabled-link { opacity: .55; }
+    main { max-width: 1260px; margin: 0 auto; padding: 20px; }
+    .toolbar {
+      display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap;
+    }
+    .overdue-pill {
+      padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(239,68,68,.16); color: #fca5a5; border: 1px solid rgba(239,68,68,.35);
+    }
+    .overdue-pill.ok {
+      background: rgba(34,197,94,.14); color: #86efac; border-color: rgba(34,197,94,.3);
+    }
+    .grid-week { display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 12px; }
+    .day-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+      min-height: 220px;
+    }
+    .day-card.drag-over { outline: 2px dashed var(--accent); }
+    .day-head { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+    .cap-over { color: #fde047; font-weight: 700; }
+    .item {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; margin-bottom: 8px; cursor: grab;
+    }
+    .item.review-item {
+      background: rgba(234, 179, 8, .12);
+      border-color: rgba(234, 179, 8, .65);
+    }
+    .item.overdue-item { box-shadow: inset 3px 0 0 var(--bad); }
+    .item.done-item { opacity: .72; border-color: rgba(34,197,94,.35); box-shadow: none; }
+    .item-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .status-plain { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+    .item-head-row { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; }
+    .item-title { font-weight: 700; font-size: 13px; line-height: 1.38; flex: 1; }
+    .strike { text-decoration: line-through; color: var(--muted); }
+    .chk { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ok); cursor: pointer; flex-shrink: 0; }
+    .badge { padding: 2px 6px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .b-crit { background: rgba(239,68,68,.18); color: #fca5a5; }
+    .b-mid  { background: rgba(234,179,8,.18); color: #fde047; }
+    .b-ok   { background: rgba(34,197,94,.18); color: #86efac; }
+    .b-disc { background: rgba(148,163,184,.2); color: #cbd5e1; }
+    .row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .row-actions button { padding: 5px 8px; font-size: 11.5px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .kpi .v { font-size: 24px; font-weight: 800; margin-top: 4px; }
+    .perf-split { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 920px) { .perf-split { grid-template-columns: 1fr; } }
+    .launch-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .launch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 680px) { .launch-grid { grid-template-columns: 1fr; } }
+    .launch-meta {
+      display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; border-radius: 8px;
+      background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 14px; font-size: 13px;
+    }
+    .subj-perf-row {
+      padding: 10px 12px; border-radius: 8px; background: var(--panel-2);
+      border: 1px solid var(--border); margin-bottom: 8px;
+    }
+    .subj-perf-top {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 8px; margin-bottom: 6px; font-size: 13.5px;
+    }
+    dialog {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; max-width: 460px; width: 92%;
+    }
+    dialog::backdrop { background: rgba(0,0,0,.65); }
+    input, select {
+      width: 100%; padding: 8px; margin: 6px 0 12px; border-radius: 8px;
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    }
+    .filters { display: grid; grid-template-columns: 1fr 260px 180px; gap: 10px; margin-bottom: 14px; }
+    @media (max-width: 780px) { .filters { grid-template-columns: 1fr; } }
+    .muted { color: var(--muted); font-size: 13px; }
+    .edital-box { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+    .subj-block { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+    .subj-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+    .bar-wrap { width: 100%; height: 9px; background: var(--bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+    .bar-fill { height: 100%; background: var(--accent); transition: width .25s ease; }
+    .bar-fill.ok { background: var(--ok); }
+    .bar-fill.warn { background: var(--warn); }
+    .bar-fill.bad { background: var(--bad); }
+    .topic-wrap { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; margin-top: 6px; overflow: hidden; }
+    .topic-row {
+      display: grid; grid-template-columns: 26px 1fr 210px 124px; gap: 10px; align-items: center;
+      padding: 9px 11px;
+    }
+    @media (max-width: 820px) { .topic-row { grid-template-columns: 26px 1fr; } }
+    .row-btns { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+    .arrow-btn { padding: 5px 9px; font-size: 12px; line-height: 1; }
+    .links-drawer {
+      padding: 12px 14px; border-top: 1px solid var(--border); background: rgba(15, 17, 21, .55);
+    }
+    .links-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 720px) { .links-grid { grid-template-columns: 1fr; } }
+    .links-drawer label { font-size: 12px; color: var(--muted); display: block; }
+    .links-drawer input { margin: 4px 0 8px; }
+    .links-footer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .link-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; background: var(--ok); margin-right: 4px; }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; background: var(--panel); color: var(--text);
+      border: 1px solid var(--border); padding: 10px 14px; border-radius: 10px;
+      font-size: 13px; font-weight: 600; z-index: 50; display: none;
+      box-shadow: 0 10px 28px rgba(0,0,0,.45);
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div class="header-left">
+    <strong>PC-PE Foco (Agente)</strong>
+    <span class="muted">• 11 matérias • Padrão 2/dia (sem trava) • Meta 90–95%</span>
+    <span id="syncPill" class="sync-pill">Conectando...</span>
+  </div>
+  <div class="tabs">
+    <button id="tab-cal" class="active" onclick="setTab('cal')">Calendário</button>
+    <button id="tab-edital" onclick="setTab('edital')">Edital Completo</button>
+    <button id="tab-perf" onclick="setTab('perf')">Desempenho (90%+)</button>
+  </div>
+</header>
+
+<main>
+  <section id="view-cal">
+    <div class="toolbar">
+      <button onclick="shiftWeek(-1)">← Semana anterior</button>
+      <button onclick="weekOffset = 0; render()">Esta semana</button>
+      <button onclick="shiftWeek(1)">Próxima semana →</button>
+      <button id="btnOnlyOverdue" onclick="toggleOnlyOverdue()">Só atrasados</button>
+      <span id="overduePill" class="overdue-pill">0 atrasados</span>
+      <button onclick="rescheduleOverdue()">Reagendar atrasados</button>
+      <button onclick="rebuildPedagogicalSchedule()" title="Reordena os assuntos novos pela sequência pedagógica (da base ao avançado)">Reorganizar trilha</button>
+      <span id="weekLabel" class="muted" style="margin-left:4px;"></span>
+    </div>
+    <div id="weekGrid" class="grid-week"></div>
+  </section>
+
+  <section id="view-edital" style="display:none;">
+    <div class="edital-box">
+      <div class="subj-head">
+        <div>
+          <h3 style="margin:0;">Progresso Geral do Edital — Agente de Polícia (PC-PE)</h3>
+          <span class="muted" id="editalSummary"></span>
+        </div>
+        <strong id="editalPctText">0%</strong>
+      </div>
+      <div class="bar-wrap"><div id="editalBar" class="bar-fill" style="width:0%"></div></div>
+    </div>
+
+    <div class="filters">
+      <input id="searchTopic" type="text" placeholder="Buscar tópico, bloco ou lei..." oninput="renderEdital()" style="margin:0;" />
+      <select id="filterSubject" onchange="renderEdital()" style="margin:0;">
+        <option value="ALL">Todas as matérias (11)</option>
+      </select>
+      <select id="filterGroup" onchange="renderEdital()" style="margin:0;">
+        <option value="ALL">Todos os grupos</option>
+        <option value="especificos">Específicos (40q)</option>
+        <option value="direito">Direito (20q)</option>
+        <option value="redacao">Discursiva</option>
+      </select>
+    </div>
+
+    <div id="editalList"></div>
+  </section>
+
+  <section id="view-perf" style="display:none;">
+    <div class="kpis" id="kpis"></div>
+
+    <div class="perf-split">
+      <div class="launch-card">
+        <h3 style="margin:0 0 4px;">Lançamento rápido de desempenho</h3>
+        <p class="muted" style="margin:0 0 14px;">Selecione a disciplina, o bloco e lance as questões para recalcular o cronograma.</p>
+
+        <label>Disciplina</label>
+        <select id="launchSubject" onchange="populateLaunchTopics()"></select>
+
+        <label>Assunto / bloco do edital (ordem pedagógica)</label>
+        <select id="launchTopic" onchange="syncLaunchMeta()"></select>
+
+        <div class="launch-meta" id="launchMeta"></div>
+
+        <div class="launch-grid">
+          <div>
+            <label>Questões feitas</label>
+            <input id="launchFeitas" type="number" min="1" value="10" />
+          </div>
+          <div>
+            <label>Acertos</label>
+            <input id="launchAcertos" type="number" min="0" value="8" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button class="primary" onclick="saveInlineLaunch()">Salvar & Recalcular</button>
+          <button onclick="openTopicUrl(document.getElementById('launchTopic').value, 'questions')">Realizar questões</button>
+          <button onclick="openTopicUrl(document.getElementById('launchTopic').value, 'lesson')">Ver aula</button>
+          <button onclick="openFinish(document.getElementById('launchTopic').value)">Finalizar / Modo Revisão</button>
+          <span id="launchFeedback" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="launch-card">
+        <h3 style="margin:0 0 4px;">Desempenho por matéria</h3>
+        <p class="muted" style="margin:0 0 14px;">Consolidado de questões por disciplina (do menor para o maior aproveitamento).</p>
+        <div id="subjectPerfList"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="modalQuestoes">
+  <h3 style="margin-top:0">Lançar questões (honesto)</h3>
+  <p id="qTopicLabel" class="muted"></p>
+  <label>Questões feitas</label>
+  <input id="qFeitas" type="number" min="1" value="10" />
+  <label>Acertos</label>
+  <input id="qAcertos" type="number" min="0" value="8" />
+  <div style="display:flex; gap:8px; justify-content:flex-end;">
+    <button onclick="closeModal('modalQuestoes')">Cancelar</button>
+    <button class="primary" onclick="saveQuestions()">Salvar & Recalcular</button>
+  </div>
+</dialog>
+
+<dialog id="modalFinish">
+  <h3 style="margin-top:0">Finalizar demanda</h3>
+  <p id="fTopicLabel" class="muted"></p>
+  <p>Você deseja continuar vendo este assunto ou já concluiu o edital dele?</p>
+  <div style="display:flex; flex-direction:column; gap:8px;">
+    <button class="primary" onclick="finishChoice('continue')">Continuar vendo (manter fila de teoria)</button>
+    <button onclick="finishChoice('review')">Já vi tudo → Entrar em modo Revisão</button>
+    <button onclick="closeModal('modalFinish')">Cancelar</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const SUPABASE_URL = 'https://SEU-PROJETO.supabase.co';
+const SUPABASE_ANON_KEY = 'SUA-ANON-KEY';
+const TABLE_NAME = 'planner_state';
+const DEFAULT_PLANNER_ID = 'pcpe-foco-default';
+const DEFAULT_DAILY_CAP = 2;
+
+const hasSupabaseConfig =
+  !SUPABASE_URL.includes('SEU-PROJETO') && !SUPABASE_ANON_KEY.includes('SUA-ANON-KEY');
+const sb = hasSupabaseConfig ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+let weekOffset = 0;
+let onlyOverdue = false;
+let activeId = null;
+let saveTimer = null;
+const openLinkDrawers = new Set();
+const draftLinks = new Map();
+
+const GROUP_WEIGHT = { especificos: 1.45, direito: 1.15, redacao: 0.65 };
+const GROUP_LABEL  = { especificos: 'Específicos (40q)', direito: 'Direito (20q)', redacao: 'Discursiva' };
+
+const SPLIT_CURRICULUM = [
+  { group: 'especificos', objective: true, subject: 'Língua Portuguesa', blocks: [
+    ['5a', 1, 0.25, '5. Morfossintaxe: classes de palavras, coordenação e subordinação (5.1–5.3).'],
+    ['3',  2, 0.50, '3. Ortografia oficial.'],
+    ['5c', 3, 0.25, '5. Concordância verbal/nominal e regência (5.5–5.6).'],
+    ['5d', 4, 0.25, '5. Crase e colocação pronominal (5.7–5.8).'],
+    ['5b', 5, 0.25, '5. Pontuação (5.4).'],
+    ['4',  6, 1.00, '4. Coesão textual, conectores e tempos/modos verbais (4.1–4.2).'],
+    ['1',  7, 1.00, '1. Compreensão e interpretação de textos.'],
+    ['2',  8, 0.50, '2. Tipos e gêneros textuais.'],
+    ['6',  9, 1.00, '6. Reescrita de frases, significação e reorganização (6.1–6.4).'],
+    ['7', 10, 1.00, '7. Correspondência oficial — Manual da Presidência (7.1–7.4).'],
+  ]},
+  { group: 'especificos', objective: true, subject: 'Raciocínio Lógico', blocks: [
+    ['1',   1, 0.50, '1. Conjuntos numéricos (inteiros, racionais e reais).'],
+    ['14',  2, 0.50, '14. Operações com conjuntos.'],
+    ['2',   3, 0.50, '2. Sistema legal de medidas.'],
+    ['3',   4, 1.00, '3. Razões, proporções, regras de três e porcentagem (3.1–3.3).'],
+    ['4',   5, 0.50, '4. Equações e inequações de 1º e 2º graus.'],
+    ['5',   6, 0.50, '5. Sistemas lineares.'],
+    ['9',   7, 0.50, '9. Estruturas lógicas (base da lógica).'],
+    ['11a', 8, 0.50, '11. Lógica proposicional: tabelas-verdade e equivalências (11.1–11.3).'],
+    ['11b', 9, 0.50, '11. Leis de De Morgan e diagramas lógicos (11.4–11.5).'],
+    ['10', 10, 0.50, '10. Lógica de argumentação (inferências e deduções).'],
+    ['12', 11, 0.50, '12. Lógica de primeira ordem (quantificadores).'],
+    ['7',  12, 0.50, '7. Princípios de contagem.'],
+    ['8',  13, 0.50, '8. Progressões aritméticas e geométricas.'],
+    ['13', 14, 0.50, '13. Princípios de contagem e probabilidade.'],
+    ['6',  15, 0.50, '6. Funções e gráficos.'],
+    ['15', 16, 0.50, '15. Problemas aritméticos, geométricos e matriciais.'],
+  ]},
+  { group: 'direito', objective: true, subject: 'Noções de Direito Constitucional', blocks: [
+    ['1',  1, 1.00, '1. CF/88: princípios fundamentais e poderes constituintes (1.1–1.2).'],
+    ['2',  2, 1.00, '2. Aplicabilidade das normas constitucionais.'],
+    ['3',  3, 1.00, '3. Direitos e garantias fundamentais.'],
+    ['4',  4, 1.00, '4. Organização político-administrativa e entes federativos (4.1).'],
+    ['5',  5, 1.00, '5. Administração pública e servidores públicos (5.1).'],
+    ['6',  6, 0.50, '6. Poder Executivo.'],
+    ['7',  7, 0.50, '7. Poder Legislativo.'],
+    ['8',  8, 0.50, '8. Poder Judiciário.'],
+    ['9',  9, 1.00, '9. Funções essenciais à justiça: MP, Advocacia e Defensoria (9.1–9.3).'],
+    ['10',10, 1.00, '10. Defesa do Estado e instituições democráticas.'],
+    ['11',11, 1.00, '11. Segurança pública na Constituição de PE.'],
+  ]},
+  { group: 'direito', objective: true, subject: 'Noções de Direito Administrativo', blocks: [
+    ['1',  1, 0.50, '1. Estado, governo e administração pública.'],
+    ['2',  2, 0.50, '2. Direito administrativo (conceito e fontes).'],
+    ['5',  3, 1.00, '5. Regime jurídico-administrativo e princípios (5.1–5.2).'],
+    ['4',  4, 1.00, '4. Poderes da administração e uso/abuso do poder (4.1–4.2).'],
+    ['8',  5, 1.00, '8. Organização administrativa: direta, indireta e desconcentração (8.1–8.2).'],
+    ['3',  6, 1.00, '3. Ato administrativo.'],
+    ['12', 7, 0.50, '12. Agente público: legislação e disposições constitucionais (12.1–12.2).'],
+    ['13', 8, 0.50, '13. Cargo, emprego e função pública.'],
+    ['7',  9, 0.50, '7. Serviços públicos.'],
+    ['10',10, 0.50, '10. Processo administrativo.'],
+    ['11',11, 0.50, '11. Licitações e contratos administrativos.'],
+    ['9a',12, 0.50, '9. Controle administrativo, judicial e legislativo (9.1–9.3).'],
+    ['9b',13, 0.50, '9. Improbidade administrativa (9.4).'],
+    ['6', 14, 1.00, '6. Responsabilidade civil do Estado.'],
+  ]},
+  { group: 'direito', objective: true, subject: 'Noções de Direito Penal', blocks: [
+    ['1',  1, 0.50, '1. Princípios básicos do Direito Penal.'],
+    ['21', 2, 0.50, '21. Disposições constitucionais aplicáveis ao direito penal.'],
+    ['2',  3, 0.50, '2. Crime e contravenção penal (teoria geral).'],
+    ['3a', 4, 0.34, '3. Lei penal no tempo e no espaço; tempo e lugar do crime (3.1–3.2).'],
+    ['3b', 5, 0.33, '3. Leis especiais e territorialidade/extraterritorialidade (3.3–3.4).'],
+    ['3c', 6, 0.33, '3. Contagem de prazo e irretroatividade (3.5–3.6).'],
+    ['4',  7, 1.00, '4. Crimes contra a pessoa.'],
+    ['5',  8, 1.00, '5. Crimes contra o patrimônio.'],
+    ['6',  9, 1.00, '6. Crimes contra a dignidade sexual.'],
+    ['7', 10, 1.00, '7. Crimes contra a administração pública.'],
+    ['8', 11, 1.00, '8. Crimes hediondos (Lei nº 8.072/1990).'],
+    ['10',12, 1.00, '10. Abuso de autoridade (Lei nº 13.869/2019).'],
+    ['11',13, 0.50, '11. Tortura (Lei nº 9.455/1997).'],
+    ['16',14, 1.00, '16. Lei de drogas (Lei nº 11.343/2006).'],
+    ['13',15, 1.00, '13. Organizações criminosas (Lei nº 12.850/2013).'],
+    ['19',16, 1.00, '19. Estatuto do Desarmamento (Lei nº 10.826/2003).'],
+    ['15',17, 0.50, '15. Maria da Penha (Lei nº 11.340/2006).'],
+    ['12',18, 1.00, '12. ECA (Lei nº 8.069/1990).'],
+    ['17',19, 0.50, '17. Violência contra criança/adolescente (Lei nº 14.344/2022).'],
+    ['9', 20, 0.50, '9. Preconceito de raça ou cor (Lei nº 7.716/1989).'],
+    ['14',21, 1.00, '14. Crimes de trânsito (Lei nº 9.503/1997).'],
+    ['18',22, 1.00, '18. Crimes ambientais (Lei nº 9.605/1998).'],
+    ['20',23, 0.50, '20. Estatuto da Juventude (Lei nº 12.852/2013).'],
+  ]},
+  { group: 'direito', objective: true, subject: 'Noções de Direito Processual Penal', blocks: [
+    ['9',  1, 0.50, '9. Disposições constitucionais aplicáveis ao processo penal.'],
+    ['1',  2, 1.00, '1. Aplicação da lei processual no tempo, espaço e pessoas.'],
+    ['2',  3, 1.00, '2. Inquérito policial.'],
+    ['8',  4, 1.00, '8. Investigação criminal (Lei nº 12.830/2013).'],
+    ['3a', 5, 0.50, '3. Provas: corpo de delito, perícias, interrogatório e confissão.'],
+    ['3b', 6, 0.50, '3. Provas: testemunhas, reconhecimento, acareação, documentos, indícios e busca/apreensão.'],
+    ['4',  7, 1.00, '4. Prisão e liberdade provisória.'],
+    ['6',  8, 0.50, '6. Prisão temporária (Lei nº 7.960/1989).'],
+    ['5',  9, 1.00, '5. Medidas cautelares diversas da prisão.'],
+    ['7', 10, 0.50, '7. Juizados especiais criminais (Lei nº 9.099/1995).'],
+  ]},
+  { group: 'direito', objective: true, subject: 'Legislação Estadual', blocks: [
+    ['1', 1, 1.00, '1. Constituição do Estado de Pernambuco (arts. 101 a 105-B).'],
+    ['3', 2, 1.00, '3. Lei nº 6.123/1968 (Estatuto do Servidor de PE — base geral).'],
+    ['2', 3, 1.00, '2. Lei nº 6.425/1972 (Estatuto do Policial Civil — específico).'],
+    ['4', 4, 1.00, '4. Lei Complementar nº 137/2008.'],
+    ['5', 5, 1.00, '5. Lei Complementar nº 317/2015.'],
+  ]},
+  { group: 'especificos', objective: true, subject: 'Informática', blocks: [
+    ['1',  1, 1.00, '1. Windows: janelas, arquivos, configurações e Explorer (1.1–1.4).'],
+    ['2a', 2, 0.34, '2. Microsoft 365 — Word (2.1).'],
+    ['2b', 3, 0.33, '2. Microsoft 365 — Excel e funções (2.2).'],
+    ['2c', 4, 0.33, '2. Microsoft 365 — PowerPoint e integração (2.3).'],
+    ['3',  5, 1.00, '3. Redes, internet, e-mail, segurança e backup (3.1–3.5).'],
+  ]},
+  { group: 'especificos', objective: true, subject: 'Contabilidade Geral', blocks: [
+    ['1',  1, 0.50, '1. Conceitos, objetivos e finalidades da contabilidade.'],
+    ['2',  2, 1.00, '2. Patrimônio, equação fundamental e situação líquida.'],
+    ['3',  3, 0.50, '3. Atos e fatos administrativos.'],
+    ['4',  4, 0.50, '4. Contas: débitos, créditos e saldos.'],
+    ['5',  5, 0.50, '5. Plano de contas.'],
+    ['6',  6, 1.00, '6. Escrituração, lançamentos, competência e caixa.'],
+    ['7a', 7, 0.50, '7. Operações: juros, descontos, tributos, aluguéis e câmbio.'],
+    ['7b', 8, 0.50, '7. Operações: folha, compras/vendas, provisões e depreciação.'],
+    ['8',  9, 0.50, '8. Balancete de verificação.'],
+    ['9', 10, 1.00, '9. Balanço patrimonial.'],
+    ['10',11, 1.00, '10. Demonstração de resultado de exercício (DRE).'],
+    ['11',12, 0.50, '11. Normas Brasileiras de Contabilidade.'],
+  ]},
+  { group: 'especificos', objective: true, subject: 'Estatística', blocks: [
+    ['1a', 1, 0.50, '1. Estatística descritiva: gráficos, tabelas, posição e dispersão.'],
+    ['1b', 2, 0.50, '1. Medidas de assimetria e curtose.'],
+    ['2',  3, 1.00, '2. Probabilidade, axiomas, condicional e independência (2.1–2.2).'],
+    ['3',  4, 1.00, '3. Amostragem e tamanho amostral (3.1–3.2).'],
+  ]},
+  { group: 'redacao', objective: false, subject: 'Atualidades', blocks: [
+    ['1', 1, 1.00, '1. Segurança pública na prova discursiva.'],
+  ]},
+];
+
+let items = [];
+
+function escapeHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+}
+function setSyncStatus(state, text) {
+  const pill = document.getElementById('syncPill');
+  pill.className = `sync-pill ${state}`;
+  pill.textContent = text;
+}
+function normalizeUrl(raw) {
+  const v = String(raw || '').trim();
+  if (!v) return '';
+  if (/^https?:\/\//i.test(v)) return v;
+  if (/^[\w.-]+\.[a-z]{2,}(\/.*)?$/i.test(v)) return 'https://' + v;
+  return v;
+}
+function todayOffset(days) {
+  const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0,10);
+}
+function overdueDays(it) {
+  const today = new Date(todayOffset(0) + 'T00:00:00');
+  const due = new Date(it.nextDate + 'T00:00:00');
+  return Math.floor((today - due) / 86400000);
+}
+function buildSeed() {
+  const raw = [];
+  for (const s of SPLIT_CURRICULUM) {
+    const slug = s.subject.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-');
+    const ordered = [...s.blocks].sort((a, b) => a[1] - b[1]);
+    ordered.forEach(([code, step, frac, topic]) => {
+      raw.push({
+        id: `${slug}-${code}`,
+        subject: s.subject,
+        group: s.group,
+        objective: s.objective,
+        code, step, frac, topic,
+        weight: (GROUP_WEIGHT[s.group] ?? 1) * Math.max(0.5, frac),
+        mode: 'new', completed: false, doneQ: 0, rightQ: 0,
+        lastPct: null, streak85: 0, nextDate: todayOffset(0),
+        manualLock: false, questionsUrl: '', lessonUrl: '',
+      });
+    });
+  }
+  assignPedagogicalDates(raw);
+  return raw;
+}
+function hydrateItems(arr) {
+  return arr.map(x => ({ streak85: 0, questionsUrl: '', lessonUrl: '', ...x }));
+}
+
+async function loadCloudState() {
+  if (!sb) {
+    setSyncStatus('err', 'Configure Supabase');
+    items = buildSeed();
+    initFilters();
+    render();
+    showToast('Preencha SUPABASE_URL e SUPABASE_ANON_KEY no index.html.');
+    return;
+  }
+  setSyncStatus('saving', 'Carregando nuvem...');
+  try {
+    const { data, error } = await sb
+      .from(TABLE_NAME)
+      .select('items')
+      .eq('id', DEFAULT_PLANNER_ID)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (data && Array.isArray(data.items) && data.items.length) {
+      items = hydrateItems(data.items);
+      setSyncStatus('ok', 'Salvo na nuvem');
+    } else {
+      items = buildSeed();
+      await persistCloudNow();
+    }
+  } catch (err) {
+    console.error(err);
+    items = buildSeed();
+    setSyncStatus('err', 'Erro na nuvem');
+    showToast('Não foi possível ler o Supabase. Verifique URL, chave e RLS.');
+  }
+  initFilters();
+  render();
+}
+
+async function persistCloudNow() {
+  if (!sb) return;
+  setSyncStatus('saving', 'Salvando...');
+  try {
+    const { error } = await sb
+      .from(TABLE_NAME)
+      .upsert(
+        { id: DEFAULT_PLANNER_ID, items, updated_at: new Date().toISOString() },
+        { onConflict: 'id' }
+      );
+    if (error) throw error;
+    setSyncStatus('ok', 'Salvo na nuvem');
+  } catch (err) {
+    console.error(err);
+    setSyncStatus('err', 'Falha ao salvar');
+    showToast('Erro ao salvar automaticamente no Supabase.');
+  }
+}
+
+function scheduleCloudSave() {
+  setSyncStatus('saving', 'Salvando...');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(persistCloudNow, 450);
+}
+
+function assignPedagogicalDates(list) {
+  const active = list.filter(x => !x.completed && x.mode === 'new' && !x.manualLock);
+  active.sort((a, b) => (a.step - b.step) || (b.weight - a.weight));
+  const load = {};
+  list.filter(x => !x.completed && !active.includes(x)).forEach(x => {
+    load[x.nextDate] = (load[x.nextDate] || 0) + 1;
+  });
+  let dayOffset = 0;
+  active.forEach(it => {
+    while ((load[todayOffset(dayOffset)] || 0) >= DEFAULT_DAILY_CAP) dayOffset++;
+    const d = todayOffset(dayOffset);
+    it.nextDate = d;
+    load[d] = (load[d] || 0) + 1;
+  });
+}
+function rebuildPedagogicalSchedule() {
+  assignPedagogicalDates(items);
+  scheduleCloudSave();
+  render();
+  showToast('Trilha pedagógica reorganizada (padrão 2/dia).');
+}
+function toggleDrawer(id) {
+  if (openLinkDrawers.has(id)) { openLinkDrawers.delete(id); draftLinks.delete(id); }
+  else openLinkDrawers.add(id);
+  renderEdital();
+}
+function stageDraftLink(id, field, value) {
+  const it = items.find(x => x.id === id);
+  const base = draftLinks.get(id) || { questionsUrl: it?.questionsUrl || '', lessonUrl: it?.lessonUrl || '' };
+  base[field] = value;
+  draftLinks.set(id, base);
+}
+function saveTopicLinks(id) {
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  const qInput = document.getElementById(`qurl-${id}`);
+  const lInput = document.getElementById(`lurl-${id}`);
+  it.questionsUrl = normalizeUrl(qInput ? qInput.value : it.questionsUrl);
+  it.lessonUrl    = normalizeUrl(lInput ? lInput.value : it.lessonUrl);
+  draftLinks.delete(id);
+  scheduleCloudSave();
+  showToast('Links salvos para este assunto.');
+  render();
+}
+function openTopicUrl(id, kind) {
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  const url = kind === 'questions' ? it.questionsUrl : it.lessonUrl;
+  if (!url) {
+    showToast(kind === 'questions' ? 'Cadastre o link de questões no Edital Completo.' : 'Cadastre o link da aula no Edital Completo.');
+    setTab('edital');
+    openLinkDrawers.add(id);
+    renderEdital();
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+function initFilters() {
+  const sel = document.getElementById('filterSubject');
+  const names = [...new Set(items.map(x => x.subject))];
+  sel.innerHTML = '<option value="ALL">Todas as matérias (' + names.length + ')</option>' +
+    names.map(n => `<option value="${n}">${n}</option>`).join('');
+
+  const launchSubj = document.getElementById('launchSubject');
+  const prevSubj = launchSubj.value;
+  launchSubj.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join('');
+  if (names.includes(prevSubj)) launchSubj.value = prevSubj;
+  populateLaunchTopics();
+}
+function populateLaunchTopics(selectedId = null) {
+  const subj = document.getElementById('launchSubject').value;
+  const topicSel = document.getElementById('launchTopic');
+  const list = items.filter(x => x.subject === subj).sort((a,b) => a.step - b.step);
+  topicSel.innerHTML = list.map(it => `<option value="${it.id}">[Etapa ${it.step}] ${it.topic}</option>`).join('');
+  if (selectedId && list.some(x => x.id === selectedId)) topicSel.value = selectedId;
+  syncLaunchMeta();
+}
+function syncLaunchMeta() {
+  const id = document.getElementById('launchTopic').value;
+  const it = items.find(x => x.id === id);
+  const meta = document.getElementById('launchMeta');
+  if (!it) { meta.innerHTML = ''; return; }
+  const pct = calcEffectivePct(it);
+  meta.innerHTML = `
+    <span><strong>Trilha:</strong> Etapa ${it.step}</span>
+    <span><strong>Grupo:</strong> ${GROUP_LABEL[it.group] || it.group}</span>
+    <span><strong>Status:</strong> ${it.completed ? 'Concluído (Revisão)' : (it.mode === 'review' ? 'Revisão' : 'Primeiro Contato')}</span>
+    <span><strong>Consistência ≥85%:</strong> ${it.streak85 || 0}/2</span>
+    <span><strong>Links:</strong> ${it.questionsUrl ? 'Questões ✓' : 'Questões —'} • ${it.lessonUrl ? 'Aula ✓' : 'Aula —'}</span>
+    <span><strong>Acumulado:</strong> ${it.rightQ}/${it.doneQ} (${pct == null ? '—' : pct.toFixed(1) + '%'})</span>
+    <span><strong>Próxima data:</strong> ${it.nextDate}</span>
+  `;
+  document.getElementById('launchFeitas').value = it.mode === 'new' ? 10 : 30;
+  document.getElementById('launchAcertos').value = it.mode === 'new' ? 8 : 24;
+}
+function applyQuestionResult(it, feitas, acertos) {
+  const pct = (acertos / feitas) * 100;
+  const prevPct = it.lastPct;
+  it.doneQ += feitas; it.rightQ += acertos; it.lastPct = pct;
+  it.streak85 = pct >= 85 ? (it.streak85 || 0) + 1 : 0;
+  it.manualLock = false;
+  it.nextDate = todayOffset(nextIntervalDays(it, pct, prevPct));
+  return pct;
+}
+function saveInlineLaunch() {
+  const id = document.getElementById('launchTopic').value;
+  const feitas = Math.max(1, Number(document.getElementById('launchFeitas').value || 0));
+  const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('launchAcertos').value || 0)));
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  const pct = applyQuestionResult(it, feitas, acertos);
+  scheduleCloudSave(); render();
+  document.getElementById('launchFeedback').textContent = `Salvo (${pct.toFixed(0)}%) • Próxima: ${it.nextDate}`;
+}
+function handleCheckboxClick(id, checkboxEl) {
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  if (!it.completed) { checkboxEl.checked = false; openFinish(id); }
+  else { it.completed = false; it.mode = 'new'; scheduleCloudSave(); render(); }
+}
+function calcEffectivePct(it) {
+  if (!it.doneQ) return null;
+  const totalPct = (it.rightQ / it.doneQ) * 100;
+  const sampleBoost = Math.min(1, it.doneQ / 30);
+  return it.lastPct == null ? totalPct : (0.55 * it.lastPct + 0.45 * totalPct) * (0.94 + 0.06 * sampleBoost);
+}
+function nextIntervalDays(it, pct, prevPct = null) {
+  if (it.mode === 'new') return 2;
+  if (prevPct != null && (prevPct - pct) >= 12) return 1;
+  if (pct == null || pct < 75) return 1;
+  if (pct < 85) return 4;
+  if ((it.streak85 || 0) < 2) return 6;
+  if (pct < 95) return 14;
+  return 28;
+}
+function priorityScore(it) {
+  const pct = calcEffectivePct(it);
+  const gap = pct == null ? 0.55 : Math.max(0.05, (100 - pct) / 100);
+  const overdueCapped = Math.min(14, Math.max(1, overdueDays(it) + 1));
+  const foundationBonus = it.mode === 'new' ? (1 / Math.max(1, it.step)) * 0.4 : 0;
+  const criticalReviewBonus = (it.mode === 'review' && (pct ?? 0) < 75) ? 0.5 : 0;
+  return it.weight * gap * overdueCapped + foundationBonus + criticalReviewBonus;
+}
+function barColorClass(pct) {
+  if (pct == null) return '';
+  if (pct >= 90) return 'ok';
+  if (pct >= 75) return 'warn';
+  return 'bad';
+}
+function setTab(tab) {
+  ['cal', 'edital', 'perf'].forEach(t => {
+    document.getElementById('view-' + t).style.display = t === tab ? '' : 'none';
+    document.getElementById('tab-' + t).classList.toggle('active', t === tab);
+  });
+  render();
+}
+function toggleOnlyOverdue() {
+  onlyOverdue = !onlyOverdue;
+  document.getElementById('btnOnlyOverdue').classList.toggle('active', onlyOverdue);
+  render();
+}
+function shiftWeek(d) { weekOffset += d; render(); }
+function getWeekDays() {
+  const base = new Date(); base.setHours(0,0,0,0);
+  const day = base.getDay();
+  const monday = new Date(base);
+  monday.setDate(base.getDate() - ((day + 6) % 7) + weekOffset * 7);
+  return Array.from({length: 7}, (_, i) => {
+    const dt = new Date(monday); dt.setDate(monday.getDate() + i);
+    return dt.toISOString().slice(0,10);
+  });
+}
+function badgeHtml(it) {
+  if (!it.objective) return '<span class="badge b-disc">Discursiva</span>';
+  if (it.mode === 'new') return '<span class="status-plain">Primeiro Contato</span>';
+  const pct = calcEffectivePct(it) ?? 0;
+  if (pct < 75) return `<span class="badge b-crit">Rev • Crítico ${pct.toFixed(0)}%</span>`;
+  if (pct < 90) return `<span class="badge b-mid">Rev • Ajustar ${pct.toFixed(0)}%</span>`;
+  return `<span class="badge b-ok">Rev • Blindado ${pct.toFixed(0)}%</span>`;
+}
+function rescheduleOverdue() {
+  const today = todayOffset(0);
+  const overdue = items
+    .filter(it => !it.completed && !it.manualLock && it.nextDate < today)
+    .sort((a, b) => priorityScore(b) - priorityScore(a) || (a.step - b.step));
+  if (!overdue.length) { showToast('Nenhum assunto atrasado para reagendar.'); return; }
+
+  const loadByDay = {};
+  const subjectsByDay = {};
+  items.filter(it => !it.completed).forEach(it => {
+    loadByDay[it.nextDate] = (loadByDay[it.nextDate] || 0) + 1;
+    (subjectsByDay[it.nextDate] ||= new Set()).add(it.subject);
+  });
+  overdue.forEach(it => {
+    let bestOffset = 0, bestScore = Infinity;
+    for (let offset = 0; offset <= 30; offset++) {
+      const dateStr = todayOffset(offset);
+      const count = loadByDay[dateStr] || 0;
+      const capPenalty = count >= DEFAULT_DAILY_CAP ? (count - DEFAULT_DAILY_CAP + 1) * 4.5 : 0;
+      const sameSubjectPenalty = subjectsByDay[dateStr]?.has(it.subject) ? 2.5 : 0;
+      const score = count * 1.4 + capPenalty + sameSubjectPenalty + offset * 0.08;
+      if (score < bestScore) { bestScore = score; bestOffset = offset; }
+    }
+    const target = todayOffset(bestOffset);
+    it.nextDate = target;
+    loadByDay[target] = (loadByDay[target] || 0) + 1;
+    (subjectsByDay[target] ||= new Set()).add(it.subject);
+  });
+  scheduleCloudSave(); render();
+  showToast(`${overdue.length} atrasado(s) reagendado(s) com inteligência.`);
+}
+function render() {
+  const today = todayOffset(0);
+  const overdueCount = items.filter(it => !it.completed && it.nextDate < today).length;
+  const pill = document.getElementById('overduePill');
+  pill.textContent = overdueCount ? `${overdueCount} atrasados` : '0 atrasados';
+  pill.classList.toggle('ok', overdueCount === 0);
+
+  const days = getWeekDays();
+  document.getElementById('weekLabel').textContent = `${days[0]} até ${days[6]}`;
+  const grid = document.getElementById('weekGrid');
+  grid.innerHTML = '';
+
+  const totalByDay = Object.fromEntries(days.map(d => [d, 0]));
+  const perDay = Object.fromEntries(days.map(d => [d, []]));
+  items.forEach(it => {
+    if (!days.includes(it.nextDate)) return;
+    totalByDay[it.nextDate]++;
+    if (onlyOverdue && (it.completed || it.nextDate >= today)) return;
+    perDay[it.nextDate].push(it);
+  });
+  days.forEach(d => perDay[d].sort((a, b) => priorityScore(b) - priorityScore(a)));
+
+  days.forEach(d => {
+    const card = document.createElement('div');
+    card.className = 'day-card';
+    card.ondragover = e => { e.preventDefault(); card.classList.add('drag-over'); };
+    card.ondragleave = () => card.classList.remove('drag-over');
+    card.ondrop = e => { e.preventDefault(); card.classList.remove('drag-over'); moveToDate(e.dataTransfer.getData('text/plain'), d, true); };
+    const label = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    const totalCount = totalByDay[d];
+    const shownCount = perDay[d].length;
+    const capClass = totalCount > DEFAULT_DAILY_CAP ? 'cap-over' : '';
+    const countLabel = onlyOverdue ? `${shownCount}/${totalCount}` : `${totalCount}/${DEFAULT_DAILY_CAP}`;
+    card.innerHTML = `<div class="day-head"><strong>${label}</strong><span class="${capClass}">${countLabel}</span></div>`;
+
+    perDay[d].forEach(it => {
+      const isOverdue = !it.completed && it.nextDate < today;
+      const el = document.createElement('div');
+      const classes = ['item'];
+      if (it.mode === 'review' && !it.completed) classes.push('review-item');
+      if (isOverdue) classes.push('overdue-item');
+      if (it.completed) classes.push('done-item');
+      el.className = classes.join(' ');
+      el.draggable = true;
+      el.ondragstart = e => e.dataTransfer.setData('text/plain', it.id);
+      const metaQ = !it.objective ? 'Redação' : (it.mode === 'new' ? 'Meta: 10q' : 'Revisão: 30q');
+      const lagTxt = isOverdue ? ` • atraso ${overdueDays(it)}d` : '';
+      el.innerHTML = `
+        <div class="item-top"><span>${escapeHtml(it.subject)} • ${metaQ}${lagTxt}</span>${badgeHtml(it)}</div>
+        <div class="item-head-row">
+          <input type="checkbox" class="chk" ${it.completed ? 'checked' : ''} onclick="handleCheckboxClick('${it.id}', this)" title="Finalizar demanda" />
+          <div class="item-title ${it.completed ? 'strike' : ''}">${escapeHtml(it.topic)}</div>
+        </div>
+        <div class="row-actions">
+          <button class="${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
+          <button class="${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
+          <button onclick="openQuestions('${it.id}')">+ Questões</button>
+          <button onclick="openFinish('${it.id}')">Finalizar</button>
+        </div>
+      `;
+      card.appendChild(el);
+    });
+    grid.appendChild(card);
+  });
+  renderEdital(); renderPerformance();
+}
+function renderEdital() {
+  const totalWeight = items.reduce((s, x) => s + x.frac, 0);
+  const doneWeight  = items.filter(x => x.completed || x.mode === 'review' || x.doneQ > 0).reduce((s, x) => s + x.frac, 0);
+  const geralPct = totalWeight ? Math.round((doneWeight / totalWeight) * 100) : 0;
+
+  document.getElementById('editalSummary').textContent =
+    `Cobertura ponderada: ${doneWeight.toFixed(1)} de ${totalWeight.toFixed(1)} • Concluídos: ${items.filter(x => x.completed).length}/${items.length}`;
+  document.getElementById('editalPctText').textContent = `${geralPct}%`;
+  document.getElementById('editalBar').style.width = `${geralPct}%`;
+
+  const q = (document.getElementById('searchTopic')?.value || '').trim().toLowerCase();
+  const fSubj = document.getElementById('filterSubject')?.value || 'ALL';
+  const fGrp  = document.getElementById('filterGroup')?.value || 'ALL';
+  const grouped = {};
+  items.forEach(it => {
+    if (fSubj !== 'ALL' && it.subject !== fSubj) return;
+    if (fGrp !== 'ALL' && it.group !== fGrp) return;
+    if (q && !(`${it.subject} ${it.topic}`.toLowerCase().includes(q))) return;
+    (grouped[it.subject] ||= []).push(it);
+  });
+
+  const container = document.getElementById('editalList');
+  const entries = Object.entries(grouped);
+  if (!entries.length) {
+    container.innerHTML = '<div class="edital-box muted">Nenhum tópico encontrado com esse filtro.</div>';
+    return;
+  }
+
+  container.innerHTML = entries.map(([subj, list]) => {
+    const orderedList = [...list].sort((a,b) => a.step - b.step);
+    const sumW = orderedList.reduce((s, x) => s + x.frac, 0);
+    const covW = orderedList.filter(x => x.completed || x.mode === 'review' || x.doneQ > 0).reduce((s, x) => s + x.frac, 0);
+    const subjPct = sumW ? Math.round((covW / sumW) * 100) : 0;
+    const withPerf = orderedList.map(calcEffectivePct).filter(v => v != null);
+    const avgPerf = withPerf.length ? (withPerf.reduce((a,b) => a+b, 0) / withPerf.length).toFixed(0) + '%' : '—';
+    const grpLabel = GROUP_LABEL[orderedList[0].group] || '';
+
+    const topicsHtml = orderedList.map(it => {
+      const pct = calcEffectivePct(it);
+      const width = it.completed ? 100 : (pct == null ? (it.mode === 'review' ? 25 : 0) : Math.min(100, Math.round(pct)));
+      const isOpen = openLinkDrawers.has(it.id);
+      const draft = draftLinks.get(it.id);
+      const qVal = draft ? draft.questionsUrl : (it.questionsUrl || '');
+      const lVal = draft ? draft.lessonUrl : (it.lessonUrl || '');
+      const linkInfo = [
+        it.questionsUrl ? '<span class="link-dot"></span>Questões' : null,
+        it.lessonUrl ? '<span class="link-dot"></span>Aula' : null,
+      ].filter(Boolean).join(' • ');
+
+      return `
+        <div class="topic-wrap">
+          <div class="topic-row">
+            <input type="checkbox" class="chk" ${it.completed ? 'checked' : ''} onclick="handleCheckboxClick('${it.id}', this)" title="Finalizar demanda" />
+            <div>
+              <strong class="${it.completed ? 'strike' : ''}">[Etapa ${it.step}] ${escapeHtml(it.topic)}</strong>
+              <div class="muted">Peso ${it.frac} • ${it.completed ? 'Concluído (Revisão)' : (it.mode === 'review' ? 'Revisão' : 'Primeiro Contato')} • ${it.rightQ}/${it.doneQ}q • Próx: ${it.nextDate}${linkInfo ? ' • ' + linkInfo : ''}</div>
+            </div>
+            <div>
+              <div class="bar-wrap"><div class="bar-fill ${it.completed ? 'ok' : barColorClass(pct)}" style="width:${width}%"></div></div>
+              <div class="muted" style="margin-top:3px;">${pct == null ? 'sem lançamento' : pct.toFixed(1) + '%'}</div>
+            </div>
+            <div class="row-btns">
+              <button onclick="openQuestions('${it.id}')">Lançar</button>
+              <button class="arrow-btn" onclick="toggleDrawer('${it.id}')">${isOpen ? '▴' : '▾'}</button>
+            </div>
+          </div>
+          ${isOpen ? `
+            <div class="links-drawer">
+              <div class="links-grid">
+                <div>
+                  <label>URL da plataforma de questões (assunto)</label>
+                  <input id="qurl-${it.id}" type="url" placeholder="https://..." value="${escapeHtml(qVal)}" oninput="stageDraftLink('${it.id}', 'questionsUrl', this.value)" />
+                </div>
+                <div>
+                  <label>URL da videoaula / Gran Cursos (assunto)</label>
+                  <input id="lurl-${it.id}" type="url" placeholder="https://..." value="${escapeHtml(lVal)}" oninput="stageDraftLink('${it.id}', 'lessonUrl', this.value)" />
+                </div>
+              </div>
+              <div class="links-footer">
+                <button class="primary" onclick="saveTopicLinks('${it.id}')">Salvar links</button>
+                <button onclick="openTopicUrl('${it.id}', 'questions')">Testar questões</button>
+                <button onclick="openTopicUrl('${it.id}', 'lesson')">Testar aula</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="edital-box">
+        <div class="subj-head">
+          <div>
+            <h4 style="margin:0;">${escapeHtml(subj)} <span class="muted">(${grpLabel} • ordenado por trilha pedagógica)</span></h4>
+            <span class="muted">Cobertura ponderada: ${covW.toFixed(1)}/${sumW.toFixed(1)} (${subjPct}%) • Média: ${avgPerf}</span>
+          </div>
+          <strong>${subjPct}%</strong>
+        </div>
+        <div class="bar-wrap"><div class="bar-fill" style="width:${subjPct}%"></div></div>
+        <div class="subj-block">${topicsHtml}</div>
+      </div>
+    `;
+  }).join('');
+}
+function moveToDate(id, dateStr, lock) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  it.nextDate = dateStr; it.manualLock = !!lock; scheduleCloudSave(); render();
+}
+function openQuestions(id) {
+  activeId = id; const it = items.find(x => x.id === id);
+  document.getElementById('qTopicLabel').textContent = `${it.subject} — ${it.topic}`;
+  document.getElementById('qFeitas').value = it.mode === 'new' ? 10 : 30;
+  document.getElementById('qAcertos').value = it.mode === 'new' ? 8 : 24;
+  document.getElementById('modalQuestoes').showModal();
+}
+function saveQuestions() {
+  const feitas = Math.max(1, Number(document.getElementById('qFeitas').value || 0));
+  const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('qAcertos').value || 0)));
+  const it = items.find(x => x.id === activeId);
+  applyQuestionResult(it, feitas, acertos);
+  scheduleCloudSave(); closeModal('modalQuestoes'); render();
+}
+function openFinish(id) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  activeId = id;
+  document.getElementById('fTopicLabel').textContent = `${it.subject} — ${it.topic}`;
+  document.getElementById('modalFinish').showModal();
+}
+function finishChoice(choice) {
+  const it = items.find(x => x.id === activeId);
+  if (choice === 'review') {
+    it.mode = 'review'; it.completed = true; it.manualLock = false;
+    it.nextDate = todayOffset(nextIntervalDays(it, calcEffectivePct(it)));
+  } else {
+    it.completed = false; it.manualLock = false;
+    it.nextDate = todayOffset(1);
+  }
+  scheduleCloudSave(); closeModal('modalFinish'); render();
+}
+function closeModal(id) { document.getElementById(id).close(); }
+function renderPerformance() {
+  const objItems = items.filter(x => x.objective);
+  const totalQ = objItems.reduce((s, x) => s + x.doneQ, 0);
+  const totalR = objItems.reduce((s, x) => s + x.rightQ, 0);
+  const geral = totalQ ? ((totalR / totalQ) * 100).toFixed(1) : '0.0';
+  const below90 = objItems.filter(x => (calcEffectivePct(x) ?? 0) < 90).length;
+
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi"><div class="muted">Desempenho objetivo</div><div class="v">${geral}%</div></div>
+    <div class="kpi"><div class="muted">Questões lançadas</div><div class="v">${totalQ}</div></div>
+    <div class="kpi"><div class="muted">Meta de corte</div><div class="v">90–95%</div></div>
+    <div class="kpi"><div class="muted">Objetivos abaixo de 90%</div><div class="v">${below90}</div></div>
+  `;
+
+  const bySubj = {};
+  items.forEach(it => {
+    const e = (bySubj[it.subject] ||= { subject: it.subject, group: it.group, doneQ: 0, rightQ: 0 });
+    e.doneQ += it.doneQ; e.rightQ += it.rightQ;
+  });
+  const subjRows = Object.values(bySubj)
+    .map(s => ({ ...s, pct: s.doneQ ? (s.rightQ / s.doneQ) * 100 : null }))
+    .sort((a, b) => (a.pct ?? 999) - (b.pct ?? 999));
+
+  document.getElementById('subjectPerfList').innerHTML = subjRows.map(s => {
+    const width = s.pct == null ? 0 : Math.min(100, Math.round(s.pct));
+    return `
+      <div class="subj-perf-row">
+        <div class="subj-perf-top">
+          <div><strong>${escapeHtml(s.subject)}</strong> <span class="muted">• ${GROUP_LABEL[s.group] || s.group}</span></div>
+          <div><span class="muted">${s.rightQ}/${s.doneQ}</span> <strong style="margin-left:6px;">${s.pct == null ? '—' : s.pct.toFixed(1) + '%'}</strong></div>
+        </div>
+        <div class="bar-wrap"><div class="bar-fill ${barColorClass(s.pct)}" style="width:${width}%"></div></div>
+      </div>
+    `;
+  }).join('');
+
+  syncLaunchMeta();
+}
+
+loadCloudState();
+</script>
+</body>
+</html>

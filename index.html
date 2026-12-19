@@ -33,6 +33,7 @@
     }
     button.active, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.disabled-link { opacity: .55; }
+    button.danger { border-color: rgba(239,68,68,.45); color: #fca5a5; background: rgba(239,68,68,.12); }
     main { max-width: 1260px; margin: 0 auto; padding: 20px; }
     .toolbar {
       display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap;
@@ -95,6 +96,17 @@
       display: flex; justify-content: space-between; align-items: center;
       gap: 8px; margin-bottom: 6px; font-size: 13.5px;
     }
+    .history-box {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 20px; margin-top: 16px;
+    }
+    .history-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .history-row {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .history-main { flex: 1; min-width: 260px; }
+    .history-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     dialog {
       background: var(--panel); color: var(--text); border: 1px solid var(--border);
       border-radius: 12px; padding: 18px; max-width: 460px; width: 92%;
@@ -238,6 +250,22 @@
         <p class="muted" style="margin:0 0 14px;">Consolidado de questões por disciplina (do menor para o maior aproveitamento).</p>
         <div id="subjectPerfList"></div>
       </div>
+    </div>
+
+    <div class="history-box">
+      <div class="subj-head">
+        <div>
+          <h3 style="margin:0;">Histórico de lançamentos</h3>
+          <span class="muted" id="historySummary"></span>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; width:100%; max-width:520px;">
+          <select id="historySubjectFilter" onchange="renderLaunchHistory()" style="margin:0;">
+            <option value="ALL">Todas as matérias</option>
+          </select>
+          <input id="historySearch" type="text" placeholder="Filtrar assunto..." oninput="renderLaunchHistory()" style="margin:0;" />
+        </div>
+      </div>
+      <div id="launchHistoryList" class="history-list"></div>
     </div>
   </section>
 </main>
@@ -426,6 +454,8 @@ const SPLIT_CURRICULUM = [
 ];
 
 let items = [];
+let launchHistory = [];
+let legacyRescuedIds = new Set();
 
 function escapeHtml(str) {
   return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -458,12 +488,17 @@ function overdueDays(it) {
   const due = new Date(it.nextDate + 'T00:00:00');
   return Math.floor((today - due) / 86400000);
 }
-function generateItemId(baseId) {
-  const suffix = (crypto?.randomUUID ? crypto.randomUUID().slice(0, 8) : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
-  return `${baseId}__${suffix}`;
+function generateId(prefix = 'entry') {
+  return (crypto?.randomUUID ? crypto.randomUUID() : `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
 }
-function isArchivedCopy(it) {
-  return Boolean(it.archivedCopy);
+function generateItemId(baseId) {
+  return `${baseId}__${generateId('copy').slice(0, 8)}`;
+}
+function formatDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 function buildSeed() {
   const raw = [];
@@ -501,11 +536,72 @@ function hydrateItems(arr) {
     ...x,
   }));
 }
+function rescueLegacyLaunchHistory() {
+  const existingItemIds = new Set(launchHistory.map(h => h.itemId));
+  let rescuedCount = 0;
+  items.forEach(it => {
+    const doneQ = Number(it.doneQ) || 0;
+    const rightQ = Math.min(doneQ, Number(it.rightQ) || 0);
+    if (doneQ > 0 && !existingItemIds.has(it.id) && !legacyRescuedIds.has(it.id)) {
+      const pct = (rightQ / doneQ) * 100;
+      launchHistory.push({
+        id: `legacy-${it.id}`,
+        itemId: it.id,
+        baseId: it.baseId || String(it.id).split('__')[0],
+        subject: it.subject,
+        topic: it.topic,
+        doneQ,
+        rightQ,
+        pct,
+        createdAt: it.closedAt || new Date().toISOString(),
+        source: 'legacy',
+      });
+      legacyRescuedIds.add(it.id);
+      rescuedCount++;
+    }
+  });
+  return rescuedCount;
+}
+function recalculateItemFromHistory(itemId) {
+  const it = items.find(x => x.id === itemId);
+  if (!it) return;
+  const entries = launchHistory
+    .filter(h => h.itemId === itemId)
+    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+  if (!entries.length) {
+    it.doneQ = 0;
+    it.rightQ = 0;
+    it.lastPct = null;
+    it.streak85 = 0;
+    return;
+  }
+
+  let doneQ = 0;
+  let rightQ = 0;
+  let streak85 = 0;
+  let lastPct = null;
+  entries.forEach(e => {
+    const f = Number(e.doneQ) || 0;
+    const a = Math.min(f, Number(e.rightQ) || 0);
+    const pct = f ? (a / f) * 100 : 0;
+    doneQ += f;
+    rightQ += a;
+    lastPct = pct;
+    streak85 = pct >= 85 ? streak85 + 1 : 0;
+  });
+  it.doneQ = doneQ;
+  it.rightQ = rightQ;
+  it.lastPct = lastPct;
+  it.streak85 = streak85;
+}
 
 async function loadCloudState() {
   if (!sb) {
     setSyncStatus('err', 'Configure Supabase');
     items = buildSeed();
+    launchHistory = [];
+    legacyRescuedIds = new Set();
     initFilters();
     render();
     showToast('Preencha SUPABASE_URL e SUPABASE_ANON_KEY no index.html.');
@@ -520,16 +616,32 @@ async function loadCloudState() {
       .maybeSingle();
 
     if (error) throw error;
-    if (data && Array.isArray(data.items) && data.items.length) {
-      items = hydrateItems(data.items);
+    const payload = data?.items;
+    if (Array.isArray(payload) && payload.length) {
+      items = hydrateItems(payload);
+      launchHistory = [];
+      legacyRescuedIds = new Set();
+      const rescued = rescueLegacyLaunchHistory();
       setSyncStatus('ok', 'Salvo na nuvem');
+      if (rescued > 0) await persistCloudNow();
+    } else if (payload && typeof payload === 'object' && Array.isArray(payload.items)) {
+      items = hydrateItems(payload.items);
+      launchHistory = Array.isArray(payload.launchHistory) ? payload.launchHistory : [];
+      legacyRescuedIds = new Set(Array.isArray(payload.legacyRescuedIds) ? payload.legacyRescuedIds : []);
+      const rescued = rescueLegacyLaunchHistory();
+      setSyncStatus('ok', 'Salvo na nuvem');
+      if (rescued > 0) await persistCloudNow();
     } else {
       items = buildSeed();
+      launchHistory = [];
+      legacyRescuedIds = new Set();
       await persistCloudNow();
     }
   } catch (err) {
     console.error(err);
     items = buildSeed();
+    launchHistory = [];
+    legacyRescuedIds = new Set();
     setSyncStatus('err', 'Erro na nuvem');
     showToast('Não foi possível ler o Supabase. Verifique URL, chave e RLS.');
   }
@@ -541,10 +653,15 @@ async function persistCloudNow() {
   if (!sb) return;
   setSyncStatus('saving', 'Salvando...');
   try {
+    const cloudPayload = {
+      items,
+      launchHistory,
+      legacyRescuedIds: [...legacyRescuedIds],
+    };
     const { error } = await sb
       .from(TABLE_NAME)
       .upsert(
-        { id: DEFAULT_PLANNER_ID, items, updated_at: new Date().toISOString() },
+        { id: DEFAULT_PLANNER_ID, items: cloudPayload, updated_at: new Date().toISOString() },
         { onConflict: 'id' }
       );
     if (error) throw error;
@@ -636,6 +753,13 @@ function initFilters() {
   const prevSubj = launchSubj.value;
   launchSubj.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join('');
   if (names.includes(prevSubj)) launchSubj.value = prevSubj;
+
+  const histSubj = document.getElementById('historySubjectFilter');
+  const prevHist = histSubj.value || 'ALL';
+  histSubj.innerHTML = '<option value="ALL">Todas as matérias</option>' +
+    names.map(n => `<option value="${n}">${n}</option>`).join('');
+  if ([...histSubj.options].some(o => o.value === prevHist)) histSubj.value = prevHist;
+
   populateLaunchTopics();
 }
 function populateLaunchTopics(selectedId = null) {
@@ -672,7 +796,29 @@ function applyQuestionResultOnly(it, feitas, acertos) {
   it.rightQ += acertos;
   it.lastPct = pct;
   it.streak85 = pct >= 85 ? (it.streak85 || 0) + 1 : 0;
+  launchHistory.unshift({
+    id: generateId('launch'),
+    itemId: it.id,
+    baseId: it.baseId || String(it.id).split('__')[0],
+    subject: it.subject,
+    topic: it.topic,
+    doneQ: feitas,
+    rightQ: acertos,
+    pct,
+    createdAt: new Date().toISOString(),
+    source: 'manual',
+  });
   return pct;
+}
+function deleteLaunchEntry(entryId) {
+  const idx = launchHistory.findIndex(h => h.id === entryId);
+  if (idx === -1) return;
+  const entry = launchHistory[idx];
+  launchHistory.splice(idx, 1);
+  recalculateItemFromHistory(entry.itemId);
+  scheduleCloudSave();
+  render();
+  showToast('Lançamento excluído e totais recalculados.');
 }
 function saveInlineLaunch() {
   const id = document.getElementById('launchTopic').value;
@@ -848,7 +994,7 @@ function render() {
         <div class="row-actions">
           <button class="${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
           <button class="${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
-          <button onclick="openQuestions('${it.id}')">+ Questões</button>
+          <button onclick="openQuestions('${it.id}')">Lançar</button>
           ${it.completed ? '' : `<button onclick="openFinish('${it.id}')">Finalizar</button>`}
         </div>
       `;
@@ -1036,6 +1182,49 @@ function finishChoice(choice) {
   );
 }
 function closeModal(id) { document.getElementById(id).close(); }
+function renderLaunchHistory() {
+  const listEl = document.getElementById('launchHistoryList');
+  const summaryEl = document.getElementById('historySummary');
+  if (!listEl || !summaryEl) return;
+
+  const fSubj = document.getElementById('historySubjectFilter')?.value || 'ALL';
+  const q = (document.getElementById('historySearch')?.value || '').trim().toLowerCase();
+
+  const sorted = [...launchHistory].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const filtered = sorted.filter(h => {
+    if (fSubj !== 'ALL' && h.subject !== fSubj) return false;
+    if (q && !(`${h.subject} ${h.topic}`.toLowerCase().includes(q))) return false;
+    return true;
+  });
+
+  const legacyCount = launchHistory.filter(h => h.source === 'legacy').length;
+  summaryEl.textContent = `${launchHistory.length} registro(s) no total${legacyCount ? ` • ${legacyCount} resgatado(s) de lançamentos anteriores` : ''}`;
+
+  if (!filtered.length) {
+    listEl.innerHTML = '<div class="muted">Nenhum lançamento encontrado para este filtro.</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(h => {
+    const pct = h.doneQ ? ((h.rightQ / h.doneQ) * 100).toFixed(1) : '0.0';
+    const tag = h.source === 'legacy'
+      ? '<span class="badge b-mid">Resgatado</span>'
+      : '<span class="badge b-ok">Lançamento</span>';
+    return `
+      <div class="history-row">
+        <div class="history-main">
+          <div><strong>${escapeHtml(h.subject)}</strong> • <span>${escapeHtml(h.topic)}</span></div>
+          <div class="muted">${formatDateTime(h.createdAt)}</div>
+        </div>
+        <div class="history-meta">
+          ${tag}
+          <strong>${h.rightQ}/${h.doneQ} (${pct}%)</strong>
+          <button class="danger" onclick="deleteLaunchEntry('${h.id}')">Excluir</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
 function renderPerformance() {
   const objItems = items.filter(x => x.objective);
   const totalQ = objItems.reduce((s, x) => s + x.doneQ, 0);
@@ -1073,6 +1262,7 @@ function renderPerformance() {
     `;
   }).join('');
 
+  renderLaunchHistory();
   syncLaunchMeta();
 }
 

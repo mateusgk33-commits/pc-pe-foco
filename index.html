@@ -42,7 +42,7 @@
       background: rgba(239,68,68,.16); color: #fca5a5; border: 1px solid rgba(239,68,68,.35);
     }
     .overdue-pill.ok {
-      background: rgba(34,197,94,.14); color: #86efac; border-color: rgba(34,197,94,.3);
+      background: rgba(34,197,94,.14); color: #86efac; border: 1px solid rgba(34,197,94,.3);
     }
     .grid-week { display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 12px; }
     .day-card {
@@ -57,8 +57,8 @@
       padding: 10px; margin-bottom: 8px; cursor: grab;
     }
     .item.review-item {
-      background: rgba(234, 179, 8, .12);
-      border-color: rgba(234, 179, 8, .65);
+      background: rgba(234, 179, 8, .16);
+      border-color: rgba(234, 179, 8, .78);
     }
     .item.overdue-item { box-shadow: inset 3px 0 0 var(--bad); }
     .item.done-item { opacity: .72; border-color: rgba(34,197,94,.35); box-shadow: none; }
@@ -203,7 +203,7 @@
     <div class="perf-split">
       <div class="launch-card">
         <h3 style="margin:0 0 4px;">Lançamento rápido de desempenho</h3>
-        <p class="muted" style="margin:0 0 14px;">Selecione a disciplina, o bloco e lance as questões para recalcular o cronograma.</p>
+        <p class="muted" style="margin:0 0 14px;">Registra apenas as questões feitas e acertos, sem encerrar nem mover o item.</p>
 
         <label>Disciplina</label>
         <select id="launchSubject" onchange="populateLaunchTopics()"></select>
@@ -225,7 +225,7 @@
         </div>
 
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <button class="primary" onclick="saveInlineLaunch()">Salvar & Recalcular</button>
+          <button class="primary" onclick="saveInlineLaunch()">Registrar questões</button>
           <button onclick="openTopicUrl(document.getElementById('launchTopic').value, 'questions')">Realizar questões</button>
           <button onclick="openTopicUrl(document.getElementById('launchTopic').value, 'lesson')">Ver aula</button>
           <button onclick="openFinish(document.getElementById('launchTopic').value)">Finalizar / Modo Revisão</button>
@@ -243,7 +243,7 @@
 </main>
 
 <dialog id="modalQuestoes">
-  <h3 style="margin-top:0">Lançar questões (honesto)</h3>
+  <h3 style="margin-top:0">Lançar questões (apenas registro)</h3>
   <p id="qTopicLabel" class="muted"></p>
   <label>Questões feitas</label>
   <input id="qFeitas" type="number" min="1" value="10" />
@@ -251,17 +251,17 @@
   <input id="qAcertos" type="number" min="0" value="8" />
   <div style="display:flex; gap:8px; justify-content:flex-end;">
     <button onclick="closeModal('modalQuestoes')">Cancelar</button>
-    <button class="primary" onclick="saveQuestions()">Salvar & Recalcular</button>
+    <button class="primary" onclick="saveQuestions()">Salvar registro</button>
   </div>
 </dialog>
 
 <dialog id="modalFinish">
   <h3 style="margin-top:0">Finalizar demanda</h3>
   <p id="fTopicLabel" class="muted"></p>
-  <p>Você deseja continuar vendo este assunto ou já concluiu o edital dele?</p>
+  <p>A demanda ficará encerrada no dia atual e será criada uma cópia aberta na próxima data:</p>
   <div style="display:flex; flex-direction:column; gap:8px;">
-    <button class="primary" onclick="finishChoice('continue')">Continuar vendo (manter fila de teoria)</button>
-    <button onclick="finishChoice('review')">Já vi tudo → Entrar em modo Revisão</button>
+    <button class="primary" onclick="finishChoice('continue')">Continuar vendo (manter cores originais)</button>
+    <button onclick="finishChoice('review')">Entrar em modo Revisão (cópia em amarelo)</button>
     <button onclick="closeModal('modalFinish')">Cancelar</button>
   </div>
 </dialog>
@@ -458,6 +458,13 @@ function overdueDays(it) {
   const due = new Date(it.nextDate + 'T00:00:00');
   return Math.floor((today - due) / 86400000);
 }
+function generateItemId(baseId) {
+  const suffix = (crypto?.randomUUID ? crypto.randomUUID().slice(0, 8) : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
+  return `${baseId}__${suffix}`;
+}
+function isArchivedCopy(it) {
+  return Boolean(it.archivedCopy);
+}
 function buildSeed() {
   const raw = [];
   for (const s of SPLIT_CURRICULUM) {
@@ -466,6 +473,7 @@ function buildSeed() {
     ordered.forEach(([code, step, frac, topic]) => {
       raw.push({
         id: `${slug}-${code}`,
+        baseId: `${slug}-${code}`,
         subject: s.subject,
         group: s.group,
         objective: s.objective,
@@ -474,6 +482,7 @@ function buildSeed() {
         mode: 'new', completed: false, doneQ: 0, rightQ: 0,
         lastPct: null, streak85: 0, nextDate: todayOffset(0),
         manualLock: false, questionsUrl: '', lessonUrl: '',
+        archivedCopy: false, closedAt: null, copiedFrom: null,
       });
     });
   }
@@ -481,7 +490,16 @@ function buildSeed() {
   return raw;
 }
 function hydrateItems(arr) {
-  return arr.map(x => ({ streak85: 0, questionsUrl: '', lessonUrl: '', ...x }));
+  return arr.map(x => ({
+    baseId: x.baseId || String(x.id).split('__')[0],
+    streak85: 0,
+    questionsUrl: '',
+    lessonUrl: '',
+    archivedCopy: false,
+    closedAt: null,
+    copiedFrom: null,
+    ...x,
+  }));
 }
 
 async function loadCloudState() {
@@ -545,10 +563,10 @@ function scheduleCloudSave() {
 }
 
 function assignPedagogicalDates(list) {
-  const active = list.filter(x => !x.completed && x.mode === 'new' && !x.manualLock);
+  const active = list.filter(x => !x.completed && !x.archivedCopy && x.mode === 'new' && !x.manualLock);
   active.sort((a, b) => (a.step - b.step) || (b.weight - a.weight));
   const load = {};
-  list.filter(x => !x.completed && !active.includes(x)).forEach(x => {
+  list.filter(x => !x.completed && !x.archivedCopy && !active.includes(x)).forEach(x => {
     load[x.nextDate] = (load[x.nextDate] || 0) + 1;
   });
   let dayOffset = 0;
@@ -581,8 +599,15 @@ function saveTopicLinks(id) {
   if (!it) return;
   const qInput = document.getElementById(`qurl-${id}`);
   const lInput = document.getElementById(`lurl-${id}`);
-  it.questionsUrl = normalizeUrl(qInput ? qInput.value : it.questionsUrl);
-  it.lessonUrl    = normalizeUrl(lInput ? lInput.value : it.lessonUrl);
+  const qUrl = normalizeUrl(qInput ? qInput.value : it.questionsUrl);
+  const lUrl = normalizeUrl(lInput ? lInput.value : it.lessonUrl);
+  const baseId = it.baseId || String(it.id).split('__')[0];
+  items.forEach(row => {
+    if ((row.baseId || String(row.id).split('__')[0]) === baseId) {
+      row.questionsUrl = qUrl;
+      row.lessonUrl = lUrl;
+    }
+  });
   draftLinks.delete(id);
   scheduleCloudSave();
   showToast('Links salvos para este assunto.');
@@ -616,8 +641,10 @@ function initFilters() {
 function populateLaunchTopics(selectedId = null) {
   const subj = document.getElementById('launchSubject').value;
   const topicSel = document.getElementById('launchTopic');
-  const list = items.filter(x => x.subject === subj).sort((a,b) => a.step - b.step);
-  topicSel.innerHTML = list.map(it => `<option value="${it.id}">[Etapa ${it.step}] ${it.topic}</option>`).join('');
+  const list = items
+    .filter(x => x.subject === subj && !x.archivedCopy)
+    .sort((a,b) => a.step - b.step || (a.completed ? 1 : -1));
+  topicSel.innerHTML = list.map(it => `<option value="${it.id}">[Etapa ${it.step}] ${it.topic}${it.completed ? ' (encerrado)' : ''}</option>`).join('');
   if (selectedId && list.some(x => x.id === selectedId)) topicSel.value = selectedId;
   syncLaunchMeta();
 }
@@ -630,22 +657,21 @@ function syncLaunchMeta() {
   meta.innerHTML = `
     <span><strong>Trilha:</strong> Etapa ${it.step}</span>
     <span><strong>Grupo:</strong> ${GROUP_LABEL[it.group] || it.group}</span>
-    <span><strong>Status:</strong> ${it.completed ? 'Concluído (Revisão)' : (it.mode === 'review' ? 'Revisão' : 'Primeiro Contato')}</span>
+    <span><strong>Status:</strong> ${it.completed ? 'Encerrado no dia' : (it.mode === 'review' ? 'Modo Revisão' : 'Teoria')}</span>
     <span><strong>Consistência ≥85%:</strong> ${it.streak85 || 0}/2</span>
     <span><strong>Links:</strong> ${it.questionsUrl ? 'Questões ✓' : 'Questões —'} • ${it.lessonUrl ? 'Aula ✓' : 'Aula —'}</span>
     <span><strong>Acumulado:</strong> ${it.rightQ}/${it.doneQ} (${pct == null ? '—' : pct.toFixed(1) + '%'})</span>
-    <span><strong>Próxima data:</strong> ${it.nextDate}</span>
+    <span><strong>Data:</strong> ${it.nextDate}</span>
   `;
   document.getElementById('launchFeitas').value = it.mode === 'new' ? 10 : 30;
   document.getElementById('launchAcertos').value = it.mode === 'new' ? 8 : 24;
 }
-function applyQuestionResult(it, feitas, acertos) {
+function applyQuestionResultOnly(it, feitas, acertos) {
   const pct = (acertos / feitas) * 100;
-  const prevPct = it.lastPct;
-  it.doneQ += feitas; it.rightQ += acertos; it.lastPct = pct;
+  it.doneQ += feitas;
+  it.rightQ += acertos;
+  it.lastPct = pct;
   it.streak85 = pct >= 85 ? (it.streak85 || 0) + 1 : 0;
-  it.manualLock = false;
-  it.nextDate = todayOffset(nextIntervalDays(it, pct, prevPct));
   return pct;
 }
 function saveInlineLaunch() {
@@ -654,15 +680,25 @@ function saveInlineLaunch() {
   const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('launchAcertos').value || 0)));
   const it = items.find(x => x.id === id);
   if (!it) return;
-  const pct = applyQuestionResult(it, feitas, acertos);
-  scheduleCloudSave(); render();
-  document.getElementById('launchFeedback').textContent = `Salvo (${pct.toFixed(0)}%) • Próxima: ${it.nextDate}`;
+  const pct = applyQuestionResultOnly(it, feitas, acertos);
+  scheduleCloudSave();
+  render();
+  document.getElementById('launchFeedback').textContent = `Registrado (${pct.toFixed(0)}%) • Sem mover data`;
+  showToast('Questões registradas sem alterar data ou status.');
 }
 function handleCheckboxClick(id, checkboxEl) {
   const it = items.find(x => x.id === id);
   if (!it) return;
-  if (!it.completed) { checkboxEl.checked = false; openFinish(id); }
-  else { it.completed = false; it.mode = 'new'; scheduleCloudSave(); render(); }
+  if (!it.completed) {
+    checkboxEl.checked = false;
+    openFinish(id);
+  } else {
+    it.completed = false;
+    it.closedAt = null;
+    scheduleCloudSave();
+    render();
+    showToast('Demanda reaberta no dia.');
+  }
 }
 function calcEffectivePct(it) {
   if (!it.doneQ) return null;
@@ -670,8 +706,8 @@ function calcEffectivePct(it) {
   const sampleBoost = Math.min(1, it.doneQ / 30);
   return it.lastPct == null ? totalPct : (0.55 * it.lastPct + 0.45 * totalPct) * (0.94 + 0.06 * sampleBoost);
 }
-function nextIntervalDays(it, pct, prevPct = null) {
-  if (it.mode === 'new') return 2;
+function nextIntervalDays(it, pct, prevPct = null, targetMode = 'review') {
+  if (targetMode === 'new') return 1;
   if (prevPct != null && (prevPct - pct) >= 12) return 1;
   if (pct == null || pct < 75) return 1;
   if (pct < 85) return 4;
@@ -717,23 +753,24 @@ function getWeekDays() {
   });
 }
 function badgeHtml(it) {
+  if (it.completed) return '<span class="badge b-ok">Encerrado</span>';
   if (!it.objective) return '<span class="badge b-disc">Discursiva</span>';
-  if (it.mode === 'new') return '<span class="status-plain">Primeiro Contato</span>';
+  if (it.mode === 'new') return '<span class="status-plain">Teoria</span>';
   const pct = calcEffectivePct(it) ?? 0;
-  if (pct < 75) return `<span class="badge b-crit">Rev • Crítico ${pct.toFixed(0)}%</span>`;
-  if (pct < 90) return `<span class="badge b-mid">Rev • Ajustar ${pct.toFixed(0)}%</span>`;
-  return `<span class="badge b-ok">Rev • Blindado ${pct.toFixed(0)}%</span>`;
+  if (pct < 75) return `<span class="badge b-crit">Revisão • ${pct.toFixed(0)}%</span>`;
+  if (pct < 90) return `<span class="badge b-mid">Revisão • ${pct.toFixed(0)}%</span>`;
+  return `<span class="badge b-ok">Revisão • ${pct.toFixed(0)}%</span>`;
 }
 function rescheduleOverdue() {
   const today = todayOffset(0);
   const overdue = items
-    .filter(it => !it.completed && !it.manualLock && it.nextDate < today)
+    .filter(it => !it.completed && !it.archivedCopy && !it.manualLock && it.nextDate < today)
     .sort((a, b) => priorityScore(b) - priorityScore(a) || (a.step - b.step));
   if (!overdue.length) { showToast('Nenhum assunto atrasado para reagendar.'); return; }
 
   const loadByDay = {};
   const subjectsByDay = {};
-  items.filter(it => !it.completed).forEach(it => {
+  items.filter(it => !it.completed && !it.archivedCopy).forEach(it => {
     loadByDay[it.nextDate] = (loadByDay[it.nextDate] || 0) + 1;
     (subjectsByDay[it.nextDate] ||= new Set()).add(it.subject);
   });
@@ -757,7 +794,7 @@ function rescheduleOverdue() {
 }
 function render() {
   const today = todayOffset(0);
-  const overdueCount = items.filter(it => !it.completed && it.nextDate < today).length;
+  const overdueCount = items.filter(it => !it.completed && !it.archivedCopy && it.nextDate < today).length;
   const pill = document.getElementById('overduePill');
   pill.textContent = overdueCount ? `${overdueCount} atrasados` : '0 atrasados';
   pill.classList.toggle('ok', overdueCount === 0);
@@ -771,11 +808,11 @@ function render() {
   const perDay = Object.fromEntries(days.map(d => [d, []]));
   items.forEach(it => {
     if (!days.includes(it.nextDate)) return;
-    totalByDay[it.nextDate]++;
-    if (onlyOverdue && (it.completed || it.nextDate >= today)) return;
+    if (!it.completed && !it.archivedCopy) totalByDay[it.nextDate]++;
+    if (onlyOverdue && (it.completed || it.archivedCopy || it.nextDate >= today)) return;
     perDay[it.nextDate].push(it);
   });
-  days.forEach(d => perDay[d].sort((a, b) => priorityScore(b) - priorityScore(a)));
+  days.forEach(d => perDay[d].sort((a, b) => (a.completed === b.completed ? priorityScore(b) - priorityScore(a) : (a.completed ? 1 : -1))));
 
   days.forEach(d => {
     const card = document.createElement('div');
@@ -785,13 +822,13 @@ function render() {
     card.ondrop = e => { e.preventDefault(); card.classList.remove('drag-over'); moveToDate(e.dataTransfer.getData('text/plain'), d, true); };
     const label = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
     const totalCount = totalByDay[d];
-    const shownCount = perDay[d].length;
+    const shownCount = perDay[d].filter(x => !x.completed && !x.archivedCopy).length;
     const capClass = totalCount > DEFAULT_DAILY_CAP ? 'cap-over' : '';
     const countLabel = onlyOverdue ? `${shownCount}/${totalCount}` : `${totalCount}/${DEFAULT_DAILY_CAP}`;
     card.innerHTML = `<div class="day-head"><strong>${label}</strong><span class="${capClass}">${countLabel}</span></div>`;
 
     perDay[d].forEach(it => {
-      const isOverdue = !it.completed && it.nextDate < today;
+      const isOverdue = !it.completed && !it.archivedCopy && it.nextDate < today;
       const el = document.createElement('div');
       const classes = ['item'];
       if (it.mode === 'review' && !it.completed) classes.push('review-item');
@@ -812,7 +849,7 @@ function render() {
           <button class="${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
           <button class="${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
           <button onclick="openQuestions('${it.id}')">+ Questões</button>
-          <button onclick="openFinish('${it.id}')">Finalizar</button>
+          ${it.completed ? '' : `<button onclick="openFinish('${it.id}')">Finalizar</button>`}
         </div>
       `;
       card.appendChild(el);
@@ -822,12 +859,13 @@ function render() {
   renderEdital(); renderPerformance();
 }
 function renderEdital() {
-  const totalWeight = items.reduce((s, x) => s + x.frac, 0);
-  const doneWeight  = items.filter(x => x.completed || x.mode === 'review' || x.doneQ > 0).reduce((s, x) => s + x.frac, 0);
+  const activePool = items.filter(x => !x.archivedCopy);
+  const totalWeight = activePool.reduce((s, x) => s + x.frac, 0);
+  const doneWeight  = activePool.filter(x => x.completed || x.mode === 'review' || x.doneQ > 0).reduce((s, x) => s + x.frac, 0);
   const geralPct = totalWeight ? Math.round((doneWeight / totalWeight) * 100) : 0;
 
   document.getElementById('editalSummary').textContent =
-    `Cobertura ponderada: ${doneWeight.toFixed(1)} de ${totalWeight.toFixed(1)} • Concluídos: ${items.filter(x => x.completed).length}/${items.length}`;
+    `Cobertura ponderada: ${doneWeight.toFixed(1)} de ${totalWeight.toFixed(1)} • Encerrados: ${activePool.filter(x => x.completed).length}/${activePool.length}`;
   document.getElementById('editalPctText').textContent = `${geralPct}%`;
   document.getElementById('editalBar').style.width = `${geralPct}%`;
 
@@ -835,7 +873,7 @@ function renderEdital() {
   const fSubj = document.getElementById('filterSubject')?.value || 'ALL';
   const fGrp  = document.getElementById('filterGroup')?.value || 'ALL';
   const grouped = {};
-  items.forEach(it => {
+  activePool.forEach(it => {
     if (fSubj !== 'ALL' && it.subject !== fSubj) return;
     if (fGrp !== 'ALL' && it.group !== fGrp) return;
     if (q && !(`${it.subject} ${it.topic}`.toLowerCase().includes(q))) return;
@@ -876,7 +914,7 @@ function renderEdital() {
             <input type="checkbox" class="chk" ${it.completed ? 'checked' : ''} onclick="handleCheckboxClick('${it.id}', this)" title="Finalizar demanda" />
             <div>
               <strong class="${it.completed ? 'strike' : ''}">[Etapa ${it.step}] ${escapeHtml(it.topic)}</strong>
-              <div class="muted">Peso ${it.frac} • ${it.completed ? 'Concluído (Revisão)' : (it.mode === 'review' ? 'Revisão' : 'Primeiro Contato')} • ${it.rightQ}/${it.doneQ}q • Próx: ${it.nextDate}${linkInfo ? ' • ' + linkInfo : ''}</div>
+              <div class="muted">Peso ${it.frac} • ${it.completed ? 'Encerrado no dia' : (it.mode === 'review' ? 'Revisão' : 'Teoria')} • ${it.rightQ}/${it.doneQ}q • Data: ${it.nextDate}${linkInfo ? ' • ' + linkInfo : ''}</div>
             </div>
             <div>
               <div class="bar-wrap"><div class="bar-fill ${it.completed ? 'ok' : barColorClass(pct)}" style="width:${width}%"></div></div>
@@ -940,8 +978,12 @@ function saveQuestions() {
   const feitas = Math.max(1, Number(document.getElementById('qFeitas').value || 0));
   const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('qAcertos').value || 0)));
   const it = items.find(x => x.id === activeId);
-  applyQuestionResult(it, feitas, acertos);
-  scheduleCloudSave(); closeModal('modalQuestoes'); render();
+  if (!it) return;
+  applyQuestionResultOnly(it, feitas, acertos);
+  scheduleCloudSave();
+  closeModal('modalQuestoes');
+  render();
+  showToast('Questões registradas sem encerrar nem mover a demanda.');
 }
 function openFinish(id) {
   const it = items.find(x => x.id === id); if (!it) return;
@@ -951,14 +993,47 @@ function openFinish(id) {
 }
 function finishChoice(choice) {
   const it = items.find(x => x.id === activeId);
-  if (choice === 'review') {
-    it.mode = 'review'; it.completed = true; it.manualLock = false;
-    it.nextDate = todayOffset(nextIntervalDays(it, calcEffectivePct(it)));
-  } else {
-    it.completed = false; it.manualLock = false;
-    it.nextDate = todayOffset(1);
-  }
-  scheduleCloudSave(); closeModal('modalFinish'); render();
+  if (!it || it.completed) { closeModal('modalFinish'); return; }
+
+  const isReview = choice === 'review';
+  const nextMode = isReview ? 'review' : 'new';
+  const pct = calcEffectivePct(it);
+  const daysAhead = isReview ? nextIntervalDays(it, pct, null, 'review') : 1;
+  const targetDate = todayOffset(daysAhead);
+
+  // 1) Mantém a demanda encerrada no dia original (histórico)
+  it.completed = true;
+  it.closedAt = new Date().toISOString();
+  it.manualLock = true;
+
+  // 2) Cria cópia aberta na próxima data (amarela se revisão; cores originais se teoria)
+  const baseId = it.baseId || String(it.id).split('__')[0];
+  const copy = {
+    ...structuredClone(it),
+    id: generateItemId(baseId),
+    baseId,
+    nextDate: targetDate,
+    mode: nextMode,
+    completed: false,
+    archivedCopy: true,
+    closedAt: null,
+    manualLock: false,
+    doneQ: 0,
+    rightQ: 0,
+    lastPct: null,
+    streak85: 0,
+    copiedFrom: it.id,
+  };
+  items.push(copy);
+
+  scheduleCloudSave();
+  closeModal('modalFinish');
+  render();
+  showToast(
+    isReview
+      ? `Encerrado no dia • Cópia de revisão (amarela) em ${targetDate}.`
+      : `Encerrado no dia • Cópia de teoria (cores originais) em ${targetDate}.`
+  );
 }
 function closeModal(id) { document.getElementById(id).close(); }
 function renderPerformance() {
@@ -966,7 +1041,8 @@ function renderPerformance() {
   const totalQ = objItems.reduce((s, x) => s + x.doneQ, 0);
   const totalR = objItems.reduce((s, x) => s + x.rightQ, 0);
   const geral = totalQ ? ((totalR / totalQ) * 100).toFixed(1) : '0.0';
-  const below90 = objItems.filter(x => (calcEffectivePct(x) ?? 0) < 90).length;
+  const activeObj = objItems.filter(x => !x.archivedCopy);
+  const below90 = activeObj.filter(x => (calcEffectivePct(x) ?? 0) < 90).length;
 
   document.getElementById('kpis').innerHTML = `
     <div class="kpi"><div class="muted">Desempenho objetivo</div><div class="v">${geral}%</div></div>

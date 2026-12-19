@@ -156,7 +156,7 @@
 <header>
   <div class="header-left">
     <strong>PC-PE Foco (Agente)</strong>
-    <span class="muted">• 11 matérias • Padrão 2/dia (sem trava) • Meta 90–95%</span>
+    <span class="muted" id="examCountdown">• Prova 07/03/2027 • 11 matérias • Padrão 2/dia • Meta 90–95%</span>
     <span id="syncPill" class="sync-pill">Conectando...</span>
   </div>
   <div class="tabs">
@@ -302,6 +302,7 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 const TABLE_NAME = 'planner_state';
 const DEFAULT_PLANNER_ID = 'pcpe-foco-default';
 const DEFAULT_DAILY_CAP = 2;
+const EXAM_DATE = '2027-03-07';
 
 const hasSupabaseConfig =
   !SUPABASE_URL.includes('SEU-PROJETO') && !SUPABASE_ANON_KEY.includes('SUA-ANON-KEY');
@@ -482,6 +483,11 @@ function normalizeUrl(raw) {
 function todayOffset(days) {
   const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() + days);
   return d.toISOString().slice(0,10);
+}
+function daysUntilExam() {
+  const today = new Date(todayOffset(0) + 'T00:00:00');
+  const exam = new Date(EXAM_DATE + 'T00:00:00');
+  return Math.max(0, Math.floor((exam - today) / 86400000));
 }
 function overdueDays(it) {
   const today = new Date(todayOffset(0) + 'T00:00:00');
@@ -852,14 +858,56 @@ function calcEffectivePct(it) {
   const sampleBoost = Math.min(1, it.doneQ / 30);
   return it.lastPct == null ? totalPct : (0.55 * it.lastPct + 0.45 * totalPct) * (0.94 + 0.06 * sampleBoost);
 }
+function getTopicAggregatedStats(baseId) {
+  const entries = launchHistory
+    .filter(h => (h.baseId || String(h.itemId).split('__')[0]) === baseId)
+    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+  if (!entries.length) {
+    return { doneQ: 0, rightQ: 0, lastPct: null, prevPct: null, streak85: 0, effectivePct: null };
+  }
+
+  let doneQ = 0;
+  let rightQ = 0;
+  let streak85 = 0;
+  let lastPct = null;
+  let prevPct = null;
+
+  entries.forEach(e => {
+    const f = Number(e.doneQ) || 0;
+    const a = Math.min(f, Number(e.rightQ) || 0);
+    const pct = f ? (a / f) * 100 : 0;
+    doneQ += f;
+    rightQ += a;
+    prevPct = lastPct;
+    lastPct = pct;
+    streak85 = pct >= 85 ? streak85 + 1 : 0;
+  });
+
+  const totalPct = doneQ ? (rightQ / doneQ) * 100 : 0;
+  const sampleBoost = Math.min(1, doneQ / 30);
+  const effectivePct = lastPct == null
+    ? totalPct
+    : (0.55 * lastPct + 0.45 * totalPct) * (0.94 + 0.06 * sampleBoost);
+
+  return { doneQ, rightQ, lastPct, prevPct, streak85, effectivePct };
+}
 function nextIntervalDays(it, pct, prevPct = null, targetMode = 'review') {
   if (targetMode === 'new') return 1;
-  if (prevPct != null && (prevPct - pct) >= 12) return 1;
-  if (pct == null || pct < 75) return 1;
-  if (pct < 85) return 4;
-  if ((it.streak85 || 0) < 2) return 6;
-  if (pct < 95) return 14;
-  return 28;
+
+  const remaining = daysUntilExam();
+  const maxCap = remaining <= 21 ? 7 : 14;
+
+  let days;
+  if (prevPct != null && (prevPct - pct) >= 12) days = 1;
+  else if (pct == null || pct < 75) days = 1;
+  else if (pct < 85) days = 3;
+  else if (pct < 90 || (it.streak85 || 0) < 2) days = 6;
+  else if (pct < 95) days = 10;
+  else days = 14;
+
+  const capped = Math.min(days, maxCap);
+  return remaining > 0 ? Math.min(capped, remaining) : 1;
 }
 function priorityScore(it) {
   const pct = calcEffectivePct(it);
@@ -939,6 +987,12 @@ function rescheduleOverdue() {
   showToast(`${overdue.length} atrasado(s) reagendado(s) com inteligência.`);
 }
 function render() {
+  const remainingExam = daysUntilExam();
+  const countdownEl = document.getElementById('examCountdown');
+  if (countdownEl) {
+    countdownEl.textContent = `• Prova 07/03/2027 (${remainingExam}d) • 11 matérias • Padrão 2/dia • Meta 90–95%`;
+  }
+
   const today = todayOffset(0);
   const overdueCount = items.filter(it => !it.completed && !it.archivedCopy && it.nextDate < today).length;
   const pill = document.getElementById('overduePill');
@@ -994,7 +1048,7 @@ function render() {
         <div class="row-actions">
           <button class="${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
           <button class="${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
-          <button onclick="openQuestions('${it.id}')">Lançar</button>
+          <button onclick="openQuestions('${it.id}')">+ Questões</button>
           ${it.completed ? '' : `<button onclick="openFinish('${it.id}')">Finalizar</button>`}
         </div>
       `;
@@ -1143,8 +1197,12 @@ function finishChoice(choice) {
 
   const isReview = choice === 'review';
   const nextMode = isReview ? 'review' : 'new';
-  const pct = calcEffectivePct(it);
-  const daysAhead = isReview ? nextIntervalDays(it, pct, null, 'review') : 1;
+  const baseId = it.baseId || String(it.id).split('__')[0];
+  const agg = getTopicAggregatedStats(baseId);
+  const pct = agg.effectivePct ?? calcEffectivePct(it);
+  const daysAhead = isReview
+    ? nextIntervalDays({ ...it, streak85: agg.streak85 }, pct, agg.prevPct, 'review')
+    : 1;
   const targetDate = todayOffset(daysAhead);
 
   // 1) Mantém a demanda encerrada no dia original (histórico)
@@ -1153,7 +1211,6 @@ function finishChoice(choice) {
   it.manualLock = true;
 
   // 2) Cria cópia aberta na próxima data (amarela se revisão; cores originais se teoria)
-  const baseId = it.baseId || String(it.id).split('__')[0];
   const copy = {
     ...structuredClone(it),
     id: generateItemId(baseId),
@@ -1177,8 +1234,8 @@ function finishChoice(choice) {
   render();
   showToast(
     isReview
-      ? `Encerrado no dia • Cópia de revisão (amarela) em ${targetDate}.`
-      : `Encerrado no dia • Cópia de teoria (cores originais) em ${targetDate}.`
+      ? `Encerrado no dia • Revisão (amarela) em ${targetDate} (+${daysAhead}d).`
+      : `Encerrado no dia • Teoria (cores originais) em ${targetDate}.`
   );
 }
 function closeModal(id) { document.getElementById(id).close(); }

@@ -163,9 +163,13 @@
     .history-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     dialog {
       background: var(--panel); color: var(--text); border: 1px solid var(--border);
-      border-radius: 12px; padding: 18px; max-width: 460px; width: 92%;
+      border-radius: 12px; padding: 18px; max-width: 480px; width: 92%;
     }
     dialog::backdrop { background: rgba(0,0,0,.65); }
+    .review-summary {
+      padding: 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+      margin: 10px 0 14px; font-size: 13px; line-height: 1.5;
+    }
     input, select {
       width: 100%; padding: 8px; margin: 6px 0 12px; border-radius: 8px;
       background: var(--bg); color: var(--text); border: 1px solid var(--border);
@@ -359,13 +363,25 @@
 </dialog>
 
 <dialog id="modalFinish">
-  <h3 style="margin-top:0">Finalizar demanda</h3>
+  <h3 style="margin-top:0">Finalizar demanda (Teoria)</h3>
   <p id="fTopicLabel" class="muted"></p>
   <p>A demanda ficará encerrada no dia atual e será criada uma cópia aberta na próxima data:</p>
   <div style="display:flex; flex-direction:column; gap:8px;">
     <button class="primary" onclick="finishChoice('continue')">Continuar vendo (manter cores originais)</button>
     <button onclick="finishChoice('review')">Entrar em modo Revisão (cópia em amarelo)</button>
     <button onclick="closeModal('modalFinish')">Cancelar</button>
+  </div>
+</dialog>
+
+<dialog id="modalReviewFinish">
+  <h3 style="margin-top:0">Encerrar revisão (cálculo pedagógico)</h3>
+  <p id="rTopicLabel" class="muted"></p>
+  <div id="rSummaryBox" class="review-summary"></div>
+  <div style="display:flex; flex-direction:column; gap:8px;">
+    <button class="primary" onclick="reviewFinishChoice('auto_review')">Confirmar revisão automática</button>
+    <button onclick="reviewFinishChoice('back_to_theory')">Voltar para Teoria (exceção)</button>
+    <button class="danger" onclick="reviewFinishChoice('close_cycle')">Encerrar ciclo sem nova cópia</button>
+    <button onclick="closeModal('modalReviewFinish')">Cancelar</button>
   </div>
 </dialog>
 
@@ -1352,32 +1368,34 @@ function saveQuestions() {
 function openFinish(id) {
   const it = items.find(x => x.id === id); if (!it) return;
   activeId = id;
+
+  if (it.mode === 'review') {
+    const baseId = it.baseId || String(it.id).split('__')[0];
+    const agg = getTopicAggregatedStats(baseId);
+    const pct = agg.effectivePct ?? calcEffectivePct(it);
+    const daysAhead = nextIntervalDays({ ...it, streak85: agg.streak85 }, pct, agg.prevPct, 'review');
+    const targetDate = todayOffset(daysAhead);
+    const remaining = daysUntilExam();
+    const maxCap = remaining <= 21 ? 7 : 14;
+
+    document.getElementById('rTopicLabel').textContent = `${it.subject} — ${it.topic}`;
+    document.getElementById('rSummaryBox').innerHTML = `
+      <div><strong>Desempenho efetivo:</strong> ${pct == null ? 'sem lançamento' : pct.toFixed(1) + '%'} (${agg.rightQ}/${agg.doneQ}q)</div>
+      <div><strong>Consistência ≥85%:</strong> ${agg.streak85 || 0}/2</div>
+      <div><strong>Próxima revisão (automática):</strong> <strong>+${daysAhead}d</strong> (${targetDate}) • Teto atual: ${maxCap}d até 07/03/2027</div>
+    `;
+    document.getElementById('modalReviewFinish').showModal();
+    return;
+  }
+
   document.getElementById('fTopicLabel').textContent = `${it.subject} — ${it.topic}`;
   document.getElementById('modalFinish').showModal();
 }
-function finishChoice(choice) {
-  const it = items.find(x => x.id === activeId);
-  if (!it || it.completed) { closeModal('modalFinish'); return; }
-
-  const isReview = choice === 'review';
-  const nextMode = isReview ? 'review' : 'new';
-  const baseId = it.baseId || String(it.id).split('__')[0];
-  const agg = getTopicAggregatedStats(baseId);
-  const pct = agg.effectivePct ?? calcEffectivePct(it);
-  const daysAhead = isReview
-    ? nextIntervalDays({ ...it, streak85: agg.streak85 }, pct, agg.prevPct, 'review')
-    : 1;
-  const targetDate = todayOffset(daysAhead);
-
+function createSpawnedCopy(it, baseId, nextMode, targetDate) {
   if (it.spawnedCopyId) {
     const prevIdx = items.findIndex(x => x.id === it.spawnedCopyId && !x.completed && (x.doneQ || 0) === 0);
     if (prevIdx !== -1) items.splice(prevIdx, 1);
   }
-
-  it.completed = true;
-  it.closedAt = new Date().toISOString();
-  it.manualLock = true;
-
   const copy = {
     ...structuredClone(it),
     id: generateItemId(baseId),
@@ -1397,6 +1415,26 @@ function finishChoice(choice) {
   };
   it.spawnedCopyId = copy.id;
   items.push(copy);
+}
+function finishChoice(choice) {
+  const it = items.find(x => x.id === activeId);
+  if (!it || it.completed) { closeModal('modalFinish'); return; }
+
+  const isReview = choice === 'review';
+  const nextMode = isReview ? 'review' : 'new';
+  const baseId = it.baseId || String(it.id).split('__')[0];
+  const agg = getTopicAggregatedStats(baseId);
+  const pct = agg.effectivePct ?? calcEffectivePct(it);
+  const daysAhead = isReview
+    ? nextIntervalDays({ ...it, streak85: agg.streak85 }, pct, agg.prevPct, 'review')
+    : 1;
+  const targetDate = todayOffset(daysAhead);
+
+  it.completed = true;
+  it.closedAt = new Date().toISOString();
+  it.manualLock = true;
+
+  createSpawnedCopy(it, baseId, nextMode, targetDate);
 
   scheduleCloudSave();
   closeModal('modalFinish');
@@ -1406,6 +1444,40 @@ function finishChoice(choice) {
       ? `Encerrado no dia • Revisão (amarela) em ${targetDate} (+${daysAhead}d).`
       : `Encerrado no dia • Teoria (cores originais) em ${targetDate}.`
   );
+}
+function reviewFinishChoice(action) {
+  const it = items.find(x => x.id === activeId);
+  if (!it || it.completed) { closeModal('modalReviewFinish'); return; }
+
+  const baseId = it.baseId || String(it.id).split('__')[0];
+  const agg = getTopicAggregatedStats(baseId);
+  const pct = agg.effectivePct ?? calcEffectivePct(it);
+
+  it.completed = true;
+  it.closedAt = new Date().toISOString();
+  it.manualLock = true;
+
+  if (action === 'auto_review') {
+    const daysAhead = nextIntervalDays({ ...it, streak85: agg.streak85 }, pct, agg.prevPct, 'review');
+    const targetDate = todayOffset(daysAhead);
+    createSpawnedCopy(it, baseId, 'review', targetDate);
+    showToast(`Revisão encerrada • Próxima revisão em ${targetDate} (+${daysAhead}d).`);
+  } else if (action === 'back_to_theory') {
+    const targetDate = todayOffset(1);
+    createSpawnedCopy(it, baseId, 'new', targetDate);
+    showToast(`Revisão encerrada • Retornou para Teoria em ${targetDate}.`);
+  } else {
+    if (it.spawnedCopyId) {
+      const copyIdx = items.findIndex(x => x.id === it.spawnedCopyId && !x.completed && (x.doneQ || 0) === 0);
+      if (copyIdx !== -1) items.splice(copyIdx, 1);
+      it.spawnedCopyId = null;
+    }
+    showToast('Ciclo de revisão encerrado sem gerar nova cópia.');
+  }
+
+  scheduleCloudSave();
+  closeModal('modalReviewFinish');
+  render();
 }
 function closeModal(id) { document.getElementById(id).close(); }
 function renderLaunchHistory() {

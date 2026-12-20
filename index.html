@@ -35,7 +35,34 @@
     button.disabled-link { opacity: .55; }
     button.danger { border-color: rgba(239,68,68,.45); color: #fca5a5; background: rgba(239,68,68,.12); }
 
-    /* Cores padrão dos botões na aba Calendário */
+    /* Cores padrão da barra do Calendário */
+    .btn-nav {
+      background: rgba(14, 165, 233, .16);
+      border-color: rgba(56, 189, 248, .48);
+      color: #7dd3fc;
+    }
+    .btn-overdue-filter {
+      background: rgba(239, 68, 68, .16);
+      border-color: rgba(248, 113, 113, .50);
+      color: #fca5a5;
+    }
+    .btn-overdue-filter.active {
+      background: #dc2626;
+      border-color: #ef4444;
+      color: #fff;
+    }
+    .btn-reschedule {
+      background: rgba(249, 115, 22, .18);
+      border-color: rgba(251, 146, 60, .55);
+      color: #fdba74;
+    }
+    .btn-rebuild {
+      background: rgba(20, 184, 166, .18);
+      border-color: rgba(45, 212, 191, .50);
+      color: #5eead4;
+    }
+
+    /* Cores padrão dos botões na aba Calendário (cards) */
     .btn-q-link {
       background: rgba(59, 130, 246, .20);
       border-color: rgba(59, 130, 246, .55);
@@ -196,13 +223,13 @@
 <main>
   <section id="view-cal">
     <div class="toolbar">
-      <button onclick="shiftWeek(-1)">← Semana anterior</button>
-      <button onclick="weekOffset = 0; render()">Esta semana</button>
-      <button onclick="shiftWeek(1)">Próxima semana →</button>
-      <button id="btnOnlyOverdue" onclick="toggleOnlyOverdue()">Só atrasados</button>
+      <button class="btn-nav" onclick="shiftWeek(-1)">← Semana anterior</button>
+      <button class="btn-nav" onclick="weekOffset = 0; render()">Esta semana</button>
+      <button class="btn-nav" onclick="shiftWeek(1)">Próxima semana →</button>
+      <button id="btnOnlyOverdue" class="btn-overdue-filter" onclick="toggleOnlyOverdue()">Só atrasados</button>
       <span id="overduePill" class="overdue-pill">0 atrasados</span>
-      <button onclick="rescheduleOverdue()">Reagendar atrasados</button>
-      <button onclick="rebuildPedagogicalSchedule()" title="Reordena os assuntos novos pela sequência pedagógica (da base ao avançado)">Reorganizar trilha</button>
+      <button class="btn-reschedule" onclick="rescheduleOverdue()">Reagendar atrasados</button>
+      <button class="btn-rebuild" onclick="rebuildPedagogicalSchedule()" title="Reordena os assuntos novos pela sequência pedagógica (da base ao avançado)">Reorganizar trilha</button>
       <span id="weekLabel" class="muted" style="margin-left:4px;"></span>
     </div>
     <div id="weekGrid" class="grid-week"></div>
@@ -572,7 +599,7 @@ function buildSeed() {
         mode: 'new', completed: false, doneQ: 0, rightQ: 0,
         lastPct: null, streak85: 0, nextDate: todayOffset(0),
         manualLock: false, questionsUrl: '', lessonUrl: '',
-        archivedCopy: false, closedAt: null, copiedFrom: null,
+        archivedCopy: false, closedAt: null, copiedFrom: null, spawnedCopyId: null,
       });
     });
   }
@@ -588,8 +615,40 @@ function hydrateItems(arr) {
     archivedCopy: false,
     closedAt: null,
     copiedFrom: null,
+    spawnedCopyId: null,
     ...x,
   }));
+}
+function cleanupDuplicateSpawnedCopies() {
+  const bySource = new Map();
+  items.forEach(it => {
+    if (!it.copiedFrom) return;
+    const list = bySource.get(it.copiedFrom) || [];
+    list.push(it);
+    bySource.set(it.copiedFrom, list);
+  });
+
+  const toRemove = new Set();
+  bySource.forEach((copies, srcId) => {
+    if (copies.length < 2) return;
+    const sourceItem = items.find(x => x.id === srcId);
+    const keepId = sourceItem?.spawnedCopyId;
+    const openUnused = copies.filter(c => !c.completed && (c.doneQ || 0) === 0);
+    if (openUnused.length < 2) return;
+
+    const chosenKeep = keepId && openUnused.some(c => c.id === keepId)
+      ? keepId
+      : openUnused[openUnused.length - 1].id;
+
+    openUnused.forEach(c => {
+      if (c.id !== chosenKeep) toRemove.add(c.id);
+    });
+    if (sourceItem) sourceItem.spawnedCopyId = chosenKeep;
+  });
+
+  if (!toRemove.size) return 0;
+  items = items.filter(x => !toRemove.has(x.id));
+  return toRemove.size;
 }
 function rescueLegacyLaunchHistory() {
   const existingItemIds = new Set(launchHistory.map(h => h.itemId));
@@ -678,17 +737,19 @@ async function loadCloudState() {
       launchHistory = [];
       legacyRescuedIds = new Set();
       dailyCap = DEFAULT_DAILY_CAP;
+      const cleaned = cleanupDuplicateSpawnedCopies();
       const rescued = rescueLegacyLaunchHistory();
       setSyncStatus('ok', 'Salvo na nuvem');
-      if (rescued > 0) await persistCloudNow();
+      if (cleaned > 0 || rescued > 0) await persistCloudNow();
     } else if (payload && typeof payload === 'object' && Array.isArray(payload.items)) {
       items = hydrateItems(payload.items);
       launchHistory = Array.isArray(payload.launchHistory) ? payload.launchHistory : [];
       legacyRescuedIds = new Set(Array.isArray(payload.legacyRescuedIds) ? payload.legacyRescuedIds : []);
       dailyCap = Math.min(8, Math.max(1, Number(payload.dailyCap) || DEFAULT_DAILY_CAP));
+      const cleaned = cleanupDuplicateSpawnedCopies();
       const rescued = rescueLegacyLaunchHistory();
       setSyncStatus('ok', 'Salvo na nuvem');
-      if (rescued > 0) await persistCloudNow();
+      if (cleaned > 0 || rescued > 0) await persistCloudNow();
     } else {
       items = buildSeed();
       launchHistory = [];
@@ -945,9 +1006,14 @@ function handleCheckboxClick(id, checkboxEl) {
   } else {
     it.completed = false;
     it.closedAt = null;
+    if (it.spawnedCopyId) {
+      const copyIdx = items.findIndex(x => x.id === it.spawnedCopyId && !x.completed && (x.doneQ || 0) === 0);
+      if (copyIdx !== -1) items.splice(copyIdx, 1);
+      it.spawnedCopyId = null;
+    }
     scheduleCloudSave();
     render();
-    showToast('Demanda reaberta no dia.');
+    showToast('Demanda reaberta e cópia futura anterior removida.');
   }
 }
 function calcEffectivePct(it) {
@@ -1303,6 +1369,11 @@ function finishChoice(choice) {
     : 1;
   const targetDate = todayOffset(daysAhead);
 
+  if (it.spawnedCopyId) {
+    const prevIdx = items.findIndex(x => x.id === it.spawnedCopyId && !x.completed && (x.doneQ || 0) === 0);
+    if (prevIdx !== -1) items.splice(prevIdx, 1);
+  }
+
   it.completed = true;
   it.closedAt = new Date().toISOString();
   it.manualLock = true;
@@ -1322,7 +1393,9 @@ function finishChoice(choice) {
     lastPct: null,
     streak85: 0,
     copiedFrom: it.id,
+    spawnedCopyId: null,
   };
+  it.spawnedCopyId = copy.id;
   items.push(copy);
 
   scheduleCloudSave();

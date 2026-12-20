@@ -34,6 +34,29 @@
     button.active, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.disabled-link { opacity: .55; }
     button.danger { border-color: rgba(239,68,68,.45); color: #fca5a5; background: rgba(239,68,68,.12); }
+
+    /* Cores padrão dos botões na aba Calendário */
+    .btn-q-link {
+      background: rgba(59, 130, 246, .20);
+      border-color: rgba(59, 130, 246, .55);
+      color: #93c5fd;
+    }
+    .btn-lesson-link {
+      background: rgba(139, 92, 246, .20);
+      border-color: rgba(139, 92, 246, .55);
+      color: #c4b5fd;
+    }
+    .btn-add-q {
+      background: rgba(34, 197, 94, .20);
+      border-color: rgba(34, 197, 94, .55);
+      color: #86efac;
+    }
+    .btn-finish-item {
+      background: rgba(234, 179, 8, .20);
+      border-color: rgba(234, 179, 8, .60);
+      color: #fde047;
+    }
+
     main { max-width: 1260px; margin: 0 auto; padding: 20px; }
     .toolbar {
       display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap;
@@ -87,6 +110,10 @@
     .launch-meta {
       display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; border-radius: 8px;
       background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 14px; font-size: 13px;
+    }
+    .cap-config-box {
+      margin-top: 14px; padding: 14px; border-radius: 10px;
+      background: var(--panel-2); border: 1px solid var(--border);
     }
     .subj-perf-row {
       padding: 10px 12px; border-radius: 8px; background: var(--panel-2);
@@ -156,7 +183,7 @@
 <header>
   <div class="header-left">
     <strong>PC-PE Foco (Agente)</strong>
-    <span class="muted" id="examCountdown">• Prova 07/03/2027 • 11 matérias • Padrão 2/dia • Meta 90–95%</span>
+    <span class="muted" id="examCountdown">• Prova 07/03/2027 • 11 matérias • Meta 90–95%</span>
     <span id="syncPill" class="sync-pill">Conectando...</span>
   </div>
   <div class="tabs">
@@ -243,6 +270,27 @@
           <button onclick="openFinish(document.getElementById('launchTopic').value)">Finalizar / Modo Revisão</button>
           <span id="launchFeedback" class="muted"></span>
         </div>
+
+        <div class="cap-config-box">
+          <h4 style="margin:0 0 4px;">Ritmo diário (matérias por dia)</h4>
+          <p class="muted" style="margin:0 0 10px;">
+            Ajuste o teto para recesso ou rotina normal. Ao voltar para <strong>2/dia</strong>, a trilha de teoria rebalanceia automaticamente sem mexer em revisões ou itens travados.
+          </p>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="dailyCapSelect" style="max-width:190px; margin:0;">
+              <option value="1">1 matéria / dia</option>
+              <option value="2">2 matérias / dia (padrão)</option>
+              <option value="3">3 matérias / dia</option>
+              <option value="4">4 matérias / dia</option>
+              <option value="5">5 matérias / dia</option>
+              <option value="6">6 matérias / dia</option>
+              <option value="7">7 matérias / dia</option>
+              <option value="8">8 matérias / dia</option>
+            </select>
+            <button class="primary" onclick="applyDailyCapChange()">Aplicar & Recalcular</button>
+            <button onclick="rebuildPedagogicalSchedule()">Rebalancear agora</button>
+          </div>
+        </div>
       </div>
 
       <div class="launch-card">
@@ -312,6 +360,7 @@ let weekOffset = 0;
 let onlyOverdue = false;
 let activeId = null;
 let saveTimer = null;
+let dailyCap = DEFAULT_DAILY_CAP;
 const openLinkDrawers = new Set();
 const draftLinks = new Map();
 
@@ -466,7 +515,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.style.display = 'block';
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+  showToast._t = setTimeout(() => { el.style.display = 'none'; }, 3200);
 }
 function setSyncStatus(state, text) {
   const pill = document.getElementById('syncPill');
@@ -608,6 +657,7 @@ async function loadCloudState() {
     items = buildSeed();
     launchHistory = [];
     legacyRescuedIds = new Set();
+    dailyCap = DEFAULT_DAILY_CAP;
     initFilters();
     render();
     showToast('Preencha SUPABASE_URL e SUPABASE_ANON_KEY no index.html.');
@@ -627,6 +677,7 @@ async function loadCloudState() {
       items = hydrateItems(payload);
       launchHistory = [];
       legacyRescuedIds = new Set();
+      dailyCap = DEFAULT_DAILY_CAP;
       const rescued = rescueLegacyLaunchHistory();
       setSyncStatus('ok', 'Salvo na nuvem');
       if (rescued > 0) await persistCloudNow();
@@ -634,6 +685,7 @@ async function loadCloudState() {
       items = hydrateItems(payload.items);
       launchHistory = Array.isArray(payload.launchHistory) ? payload.launchHistory : [];
       legacyRescuedIds = new Set(Array.isArray(payload.legacyRescuedIds) ? payload.legacyRescuedIds : []);
+      dailyCap = Math.min(8, Math.max(1, Number(payload.dailyCap) || DEFAULT_DAILY_CAP));
       const rescued = rescueLegacyLaunchHistory();
       setSyncStatus('ok', 'Salvo na nuvem');
       if (rescued > 0) await persistCloudNow();
@@ -641,6 +693,7 @@ async function loadCloudState() {
       items = buildSeed();
       launchHistory = [];
       legacyRescuedIds = new Set();
+      dailyCap = DEFAULT_DAILY_CAP;
       await persistCloudNow();
     }
   } catch (err) {
@@ -648,6 +701,7 @@ async function loadCloudState() {
     items = buildSeed();
     launchHistory = [];
     legacyRescuedIds = new Set();
+    dailyCap = DEFAULT_DAILY_CAP;
     setSyncStatus('err', 'Erro na nuvem');
     showToast('Não foi possível ler o Supabase. Verifique URL, chave e RLS.');
   }
@@ -663,6 +717,7 @@ async function persistCloudNow() {
       items,
       launchHistory,
       legacyRescuedIds: [...legacyRescuedIds],
+      dailyCap,
     };
     const { error } = await sb
       .from(TABLE_NAME)
@@ -686,25 +741,65 @@ function scheduleCloudSave() {
 }
 
 function assignPedagogicalDates(list) {
+  const cap = Math.min(8, Math.max(1, Number(dailyCap) || DEFAULT_DAILY_CAP));
   const active = list.filter(x => !x.completed && !x.archivedCopy && x.mode === 'new' && !x.manualLock);
   active.sort((a, b) => (a.step - b.step) || (b.weight - a.weight));
+
   const load = {};
+  const subjectsByDay = {};
   list.filter(x => !x.completed && !x.archivedCopy && !active.includes(x)).forEach(x => {
     load[x.nextDate] = (load[x.nextDate] || 0) + 1;
+    (subjectsByDay[x.nextDate] ||= new Set()).add(x.subject);
   });
-  let dayOffset = 0;
+
   active.forEach(it => {
-    while ((load[todayOffset(dayOffset)] || 0) >= DEFAULT_DAILY_CAP) dayOffset++;
-    const d = todayOffset(dayOffset);
+    let bestOffset = 0;
+    let bestScore = Infinity;
+    for (let offset = 0; offset <= 180; offset++) {
+      const dateStr = todayOffset(offset);
+      const count = load[dateStr] || 0;
+      const sameSubject = subjectsByDay[dateStr]?.has(it.subject) ? 1 : 0;
+      if (count < cap && !sameSubject) {
+        bestOffset = offset;
+        break;
+      }
+      const capPenalty = count >= cap ? (count - cap + 1) * 100 : 0;
+      const subjPenalty = sameSubject ? 20 : 0;
+      const score = capPenalty + subjPenalty + count * 2 + offset * 0.05;
+      if (score < bestScore) {
+        bestScore = score;
+        bestOffset = offset;
+      }
+    }
+    const d = todayOffset(bestOffset);
     it.nextDate = d;
     load[d] = (load[d] || 0) + 1;
+    (subjectsByDay[d] ||= new Set()).add(it.subject);
   });
 }
+
+function applyDailyCapChange() {
+  const sel = document.getElementById('dailyCapSelect');
+  const nextCap = Math.min(8, Math.max(1, Number(sel?.value) || DEFAULT_DAILY_CAP));
+  const prevCap = dailyCap;
+  dailyCap = nextCap;
+
+  assignPedagogicalDates(items);
+  scheduleCloudSave();
+  render();
+
+  if (nextCap === 2 && prevCap !== 2) {
+    showToast('Limite voltou para 2/dia • Teoria rebalanceada automaticamente (revisões preservadas).');
+  } else {
+    showToast(`Limite atualizado para ${nextCap}/dia • Plano recalculado com estratégia pedagógica.`);
+  }
+}
+
 function rebuildPedagogicalSchedule() {
   assignPedagogicalDates(items);
   scheduleCloudSave();
   render();
-  showToast('Trilha pedagógica reorganizada (padrão 2/dia).');
+  showToast(`Trilha pedagógica reorganizada (limite ${dailyCap}/dia, sem mexer em revisões).`);
 }
 function toggleDrawer(id) {
   if (openLinkDrawers.has(id)) { openLinkDrawers.delete(id); draftLinks.delete(id); }
@@ -765,6 +860,9 @@ function initFilters() {
   histSubj.innerHTML = '<option value="ALL">Todas as matérias</option>' +
     names.map(n => `<option value="${n}">${n}</option>`).join('');
   if ([...histSubj.options].some(o => o.value === prevHist)) histSubj.value = prevHist;
+
+  const capSel = document.getElementById('dailyCapSelect');
+  if (capSel) capSel.value = String(dailyCap);
 
   populateLaunchTopics();
 }
@@ -973,7 +1071,7 @@ function rescheduleOverdue() {
     for (let offset = 0; offset <= 30; offset++) {
       const dateStr = todayOffset(offset);
       const count = loadByDay[dateStr] || 0;
-      const capPenalty = count >= DEFAULT_DAILY_CAP ? (count - DEFAULT_DAILY_CAP + 1) * 4.5 : 0;
+      const capPenalty = count >= dailyCap ? (count - dailyCap + 1) * 4.5 : 0;
       const sameSubjectPenalty = subjectsByDay[dateStr]?.has(it.subject) ? 2.5 : 0;
       const score = count * 1.4 + capPenalty + sameSubjectPenalty + offset * 0.08;
       if (score < bestScore) { bestScore = score; bestOffset = offset; }
@@ -990,7 +1088,7 @@ function render() {
   const remainingExam = daysUntilExam();
   const countdownEl = document.getElementById('examCountdown');
   if (countdownEl) {
-    countdownEl.textContent = `• Prova 07/03/2027 (${remainingExam}d) • 11 matérias • Padrão 2/dia • Meta 90–95%`;
+    countdownEl.textContent = `• Prova 07/03/2027 (${remainingExam}d) • 11 matérias • ${dailyCap}/dia • Meta 90–95%`;
   }
 
   const today = todayOffset(0);
@@ -1023,8 +1121,8 @@ function render() {
     const label = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
     const totalCount = totalByDay[d];
     const shownCount = perDay[d].filter(x => !x.completed && !x.archivedCopy).length;
-    const capClass = totalCount > DEFAULT_DAILY_CAP ? 'cap-over' : '';
-    const countLabel = onlyOverdue ? `${shownCount}/${totalCount}` : `${totalCount}/${DEFAULT_DAILY_CAP}`;
+    const capClass = totalCount > dailyCap ? 'cap-over' : '';
+    const countLabel = onlyOverdue ? `${shownCount}/${totalCount}` : `${totalCount}/${dailyCap}`;
     card.innerHTML = `<div class="day-head"><strong>${label}</strong><span class="${capClass}">${countLabel}</span></div>`;
 
     perDay[d].forEach(it => {
@@ -1046,10 +1144,10 @@ function render() {
           <div class="item-title ${it.completed ? 'strike' : ''}">${escapeHtml(it.topic)}</div>
         </div>
         <div class="row-actions">
-          <button class="${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
-          <button class="${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
-          <button onclick="openQuestions('${it.id}')">+ Questões</button>
-          ${it.completed ? '' : `<button onclick="openFinish('${it.id}')">Finalizar</button>`}
+          <button class="btn-q-link ${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
+          <button class="btn-lesson-link ${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
+          <button class="btn-add-q" onclick="openQuestions('${it.id}')">+ Questões</button>
+          ${it.completed ? '' : `<button class="btn-finish-item" onclick="openFinish('${it.id}')">Finalizar</button>`}
         </div>
       `;
       card.appendChild(el);
@@ -1205,12 +1303,10 @@ function finishChoice(choice) {
     : 1;
   const targetDate = todayOffset(daysAhead);
 
-  // 1) Mantém a demanda encerrada no dia original (histórico)
   it.completed = true;
   it.closedAt = new Date().toISOString();
   it.manualLock = true;
 
-  // 2) Cria cópia aberta na próxima data (amarela se revisão; cores originais se teoria)
   const copy = {
     ...structuredClone(it),
     id: generateItemId(baseId),
@@ -1318,6 +1414,9 @@ function renderPerformance() {
       </div>
     `;
   }).join('');
+
+  const capSel = document.getElementById('dailyCapSelect');
+  if (capSel) capSel.value = String(dailyCap);
 
   renderLaunchHistory();
   syncLaunchMeta();

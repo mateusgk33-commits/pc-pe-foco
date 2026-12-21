@@ -1266,56 +1266,67 @@ function badgeHtml(it) {
   if (pct < 90) return `<span class="badge b-mid">Revisão • ${pct.toFixed(0)}%</span>`;
   return `<span class="badge b-ok">Revisão • ${pct.toFixed(0)}%</span>`;
 }
+function findVacancyAfter(fromOffset, subject, excludeId) {
+  for (let offset = fromOffset; offset <= 120; offset++) {
+    const dateStr = todayOffset(offset);
+    const dayItems = items.filter(x => x.id !== excludeId && isOpenDemand(x) && !x.archivedCopy && x.nextDate === dateStr);
+    if (dayItems.length < dailyCap && !dayItems.some(x => x.subject === subject)) return dateStr;
+  }
+  return todayOffset(120);
+}
+function placeSoonWithDisplacement(it, maxOffset = 6) {
+  // Atrasado é prioridade: entra nos próximos dias mesmo se a trilha estiver
+  // cheia até fevereiro. Se o dia escolhido estiver no limite, a teoria
+  // futura de menor prioridade daquele dia é empurrada para a próxima vaga.
+  let best = null;
+  for (let offset = 0; offset <= maxOffset; offset++) {
+    const dateStr = todayOffset(offset);
+    const dayItems = items.filter(x => x.id !== it.id && isOpenDemand(x) && !x.archivedCopy && x.nextDate === dateStr);
+    const sameSubject = dayItems.some(x => x.subject === it.subject) ? 3 : 0;
+    const overCap = Math.max(0, dayItems.length - dailyCap + 1) * 2;
+    const score = offset * 1.5 + dayItems.length + sameSubject + overCap;
+    if (!best || score < best.score) best = { dateStr, offset, dayItems, score };
+  }
+
+  let displaced = null;
+  if (best.dayItems.length >= dailyCap) {
+    const victims = best.dayItems
+      .filter(x => x.mode === 'new' && !x.manualLock && !isOverdueItem(x))
+      .sort((a, b) => priorityScore(a) - priorityScore(b) || b.step - a.step);
+    if (victims.length) {
+      displaced = victims[0];
+      displaced.nextDate = findVacancyAfter(best.offset + 1, displaced.subject, displaced.id);
+      displaced.manualLock = false;
+    }
+  }
+
+  it.nextDate = best.dateStr;
+  it.manualLock = false;
+  return { target: best.dateStr, displaced };
+}
 function rescheduleOverdue() {
   const today = todayOffset(0);
   // Clicar neste botão é uma ordem explícita: reagenda TODOS os atrasados
-  // visíveis em vermelho, inclusive os que estavam travados (manualLock),
-  // por exemplo uma demanda encerrada e depois reaberta.
+  // visíveis em vermelho, inclusive os travados (manualLock) e revisões.
   const overdue = items
     .filter(it => isOverdueItem(it, today))
     .sort((a, b) => priorityScore(b) - priorityScore(a) || (a.step - b.step));
   if (!overdue.length) { showToast('Nenhum assunto atrasado para reagendar.'); return; }
   pushUndo('reagendamento de atrasados');
 
-  const overdueIds = new Set(overdue.map(it => it.id));
-  const loadByDay = {};
-  const subjectsByDay = {};
-  items
-    .filter(it => !it.completed && !it.archivedCopy && !overdueIds.has(it.id))
-    .forEach(it => {
-      loadByDay[it.nextDate] = (loadByDay[it.nextDate] || 0) + 1;
-      (subjectsByDay[it.nextDate] ||= new Set()).add(it.subject);
-    });
-
   const moved = [];
-  overdue.forEach(it => {
-    let target = null;
-    // Primeiro procura o dia mais próximo com vaga e sem a mesma matéria.
-    for (let offset = 0; offset <= 60 && !target; offset++) {
-      const dateStr = todayOffset(offset);
-      const count = loadByDay[dateStr] || 0;
-      if (count < dailyCap && !subjectsByDay[dateStr]?.has(it.subject)) target = dateStr;
-    }
-    // Se não houver vaga ideal, aceita o dia mais próximo com vaga.
-    for (let offset = 0; offset <= 60 && !target; offset++) {
-      const dateStr = todayOffset(offset);
-      if ((loadByDay[dateStr] || 0) < dailyCap) target = dateStr;
-    }
-    if (!target) target = todayOffset(60);
-
+  overdue.forEach((it, idx) => {
     const from = it.nextDate;
-    it.nextDate = target;
-    it.manualLock = false;
-    loadByDay[target] = (loadByDay[target] || 0) + 1;
-    (subjectsByDay[target] ||= new Set()).add(it.subject);
-    moved.push(`${it.subject}: ${from} → ${target}`);
+    // Espalha vários atrasados ao longo da semana em vez de empilhar todos hoje.
+    const { target, displaced } = placeSoonWithDisplacement(it, Math.min(6, idx + 2));
+    moved.push(`${it.subject}: ${from} → ${target}${displaced ? ` (empurrou "${displaced.topic}" para ${displaced.nextDate})` : ''}`);
   });
 
   scheduleCloudSave(); render();
   showToast(
     overdue.length === 1
-      ? `1 atrasado reagendado: ${moved[0]}.`
-      : `${overdue.length} atrasados reagendados a partir de hoje, respeitando o limite de ${dailyCap}/dia.`
+      ? `1 atrasado reagendado para perto: ${moved[0]}.`
+      : `${overdue.length} atrasados reagendados para esta semana, sem jogar para o fim da trilha.`
   );
 }
 function render() {
@@ -1509,15 +1520,10 @@ function moveToDate(id, dateStr, lock) {
 function moveTomorrow(id) { moveToDate(id, todayOffset(1), true); }
 function moveNextSlot(id) {
   const it = items.find(x => x.id === id); if (!it) return;
-  for (let offset = 1; offset <= 60; offset++) {
-    const dateStr = todayOffset(offset);
-    const dayItems = items.filter(x => x.id !== id && isOpenDemand(x) && !x.archivedCopy && x.nextDate === dateStr);
-    if (dayItems.length < dailyCap && !dayItems.some(x => x.subject === it.subject)) {
-      moveToDate(id, dateStr, false);
-      return;
-    }
-  }
-  showToast('Não encontrei vaga nos próximos 60 dias.');
+  pushUndo('mudança de data');
+  const { target, displaced } = placeSoonWithDisplacement(it, 6);
+  scheduleCloudSave(); render();
+  showToast(`"${it.topic}" movido para ${target}${displaced ? `, empurrando "${displaced.topic}" para ${displaced.nextDate}` : ''}.`);
 }
 function openQuestions(id) {
   activeId = id; const it = items.find(x => x.id === id);

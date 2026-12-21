@@ -101,6 +101,9 @@
       min-height: 220px;
     }
     .day-card.drag-over { outline: 2px dashed var(--accent); }
+    .day-card.today-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .today-tag { color: var(--accent); font-weight: 800; }
+    .btn-reschedule:disabled { opacity: .45; cursor: not-allowed; }
     .day-head { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
     .cap-over { color: #fde047; font-weight: 700; }
     .item {
@@ -232,7 +235,12 @@
       <button class="btn-nav" onclick="shiftWeek(1)">Próxima semana →</button>
       <button id="btnOnlyOverdue" class="btn-overdue-filter" onclick="toggleOnlyOverdue()">Só atrasados</button>
       <span id="overduePill" class="overdue-pill">0 atrasados</span>
-      <button class="btn-reschedule" onclick="rescheduleOverdue()">Reagendar atrasados</button>
+      <button id="btnRescheduleOverdue" class="btn-reschedule" onclick="rescheduleOverdue()">Reagendar atrasados</button>
+      <button class="btn-nav" onclick="exportBackup()" title="Baixar uma cópia de segurança dos seus dados">Exportar backup</button>
+      <button class="btn-nav" onclick="document.getElementById('importBackupFile').click()" title="Restaurar um backup exportado anteriormente">Importar backup</button>
+      <input id="importBackupFile" type="file" accept="application/json,.json" style="display:none;" onchange="importBackup(event)" />
+      <button id="btnUndo" class="btn-nav" onclick="undoLastAction()" disabled>Desfazer</button>
+      <button class="btn-nav" onclick="exportWeeklyReport()">Relatório semanal</button>
       <button class="btn-rebuild" onclick="rebuildPedagogicalSchedule()" title="Reordena os assuntos novos pela sequência pedagógica (da base ao avançado)">Reorganizar trilha</button>
       <span id="weekLabel" class="muted" style="margin-left:4px;"></span>
     </div>
@@ -292,7 +300,13 @@
             <label>Acertos</label>
             <input id="launchAcertos" type="number" min="0" value="8" />
           </div>
+          <div>
+            <label>Acertos no chute</label>
+            <input id="launchChutes" type="number" min="0" value="0" />
+          </div>
         </div>
+        <label>Regra aprendida / principal erro (estudo reverso)</label>
+        <input id="launchNote" type="text" placeholder="Ex.: haver impessoal não flexiona: havia pessoas" />
 
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
           <button class="primary" onclick="saveInlineLaunch()">Registrar questões</button>
@@ -334,6 +348,34 @@
     <div class="history-box">
       <div class="subj-head">
         <div>
+          <h3 style="margin:0;">Desempenho por período</h3>
+          <span class="muted">Assertividade recente por matéria, comparada ao período anterior de mesmo tamanho.</span>
+        </div>
+        <select id="perfPeriod" onchange="setPerfPeriod(this.value)" style="max-width:190px; margin:0;">
+          <option value="1">Hoje</option>
+          <option value="7">Últimos 7 dias</option>
+          <option value="30" selected>Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+          <option value="0">Desde o início</option>
+        </select>
+      </div>
+      <div id="periodPerfList"></div>
+      <div class="cap-config-box">
+        <h4 style="margin:0 0 4px;">Simulados</h4>
+        <p class="muted" style="margin:0 0 10px;">Registre simulados completos para acompanhar a fase final da trilha.</p>
+        <div class="launch-grid">
+          <div><label>Questões</label><input id="simFeitas" type="number" min="1" value="100" /></div>
+          <div><label>Acertos</label><input id="simAcertos" type="number" min="0" value="70" /></div>
+          <div><label>Observação</label><input id="simNote" type="text" placeholder="Ex.: Cebraspe, tempo estourado em Português" /></div>
+        </div>
+        <button class="primary" onclick="saveSimulado()">Registrar simulado</button>
+        <div id="simuladoList" style="margin-top:12px;"></div>
+      </div>
+    </div>
+
+    <div class="history-box">
+      <div class="subj-head">
+        <div>
           <h3 style="margin:0;">Histórico de lançamentos</h3>
           <span class="muted" id="historySummary"></span>
         </div>
@@ -356,6 +398,10 @@
   <input id="qFeitas" type="number" min="1" value="10" />
   <label>Acertos</label>
   <input id="qAcertos" type="number" min="0" value="8" />
+  <label>Acertos no chute</label>
+  <input id="qChutes" type="number" min="0" value="0" />
+  <label>Regra aprendida / principal erro</label>
+  <input id="qNote" type="text" placeholder="Uma frase sua com a regra que faltou" />
   <div style="display:flex; gap:8px; justify-content:flex-end;">
     <button onclick="closeModal('modalQuestoes')">Cancelar</button>
     <button class="primary" onclick="saveQuestions()">Salvar registro</button>
@@ -548,6 +594,10 @@ const SPLIT_CURRICULUM = [
 
 let items = [];
 let launchHistory = [];
+let simulados = [];
+let undoStack = [];
+let cloudReady = false;
+let perfPeriodDays = 30;
 let legacyRescuedIds = new Set();
 
 function escapeHtml(str) {
@@ -568,13 +618,63 @@ function setSyncStatus(state, text) {
 function normalizeUrl(raw) {
   const v = String(raw || '').trim();
   if (!v) return '';
-  if (/^https?:\/\//i.test(v)) return v;
+  if (/^https:\/\//i.test(v)) return v;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return '';
   if (/^[\w.-]+\.[a-z]{2,}(\/.*)?$/i.test(v)) return 'https://' + v;
   return v;
 }
+function localDateStr(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function isOpenDemand(it) { return !it.completed; }
+function isOverdueItem(it, today = todayOffset(0)) {
+  return isOpenDemand(it) && it.nextDate < today;
+}
+function currentPayload() {
+  return { items, launchHistory, simulados, legacyRescuedIds: [...legacyRescuedIds], dailyCap };
+}
+function applyPayload(payload) {
+  items = hydrateItems(payload.items || []);
+  launchHistory = Array.isArray(payload.launchHistory) ? payload.launchHistory : [];
+  simulados = Array.isArray(payload.simulados) ? payload.simulados : [];
+  legacyRescuedIds = new Set(Array.isArray(payload.legacyRescuedIds) ? payload.legacyRescuedIds : []);
+  dailyCap = Math.min(8, Math.max(1, Number(payload.dailyCap) || DEFAULT_DAILY_CAP));
+}
+function saveLocalCache() {
+  try { localStorage.setItem('pc-pe-foco-cache', JSON.stringify(currentPayload())); } catch (e) { /* cache é opcional */ }
+}
+function loadLocalCache() {
+  try {
+    const raw = localStorage.getItem('pc-pe-foco-cache');
+    const payload = raw ? JSON.parse(raw) : null;
+    return payload && Array.isArray(payload.items) && payload.items.length ? payload : null;
+  } catch (e) { return null; }
+}
+function updateUndoButton() {
+  const btn = document.getElementById('btnUndo');
+  if (btn) btn.disabled = undoStack.length === 0;
+}
+function pushUndo(label) {
+  undoStack.push({ label, state: structuredClone(currentPayload()) });
+  if (undoStack.length > 20) undoStack.shift();
+  updateUndoButton();
+}
+function undoLastAction() {
+  const last = undoStack.pop();
+  if (!last) { showToast('Nada para desfazer.'); return; }
+  applyPayload(structuredClone(last.state));
+  initFilters();
+  scheduleCloudSave();
+  render();
+  updateUndoButton();
+  showToast(`Desfeito: ${last.label}.`);
+}
 function todayOffset(days) {
   const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0,10);
+  return localDateStr(d);
 }
 function daysUntilExam() {
   const today = new Date(todayOffset(0) + 'T00:00:00');
@@ -751,51 +851,63 @@ async function loadCloudState() {
     if (Array.isArray(payload) && payload.length) {
       items = hydrateItems(payload);
       launchHistory = [];
+      simulados = [];
       legacyRescuedIds = new Set();
       dailyCap = DEFAULT_DAILY_CAP;
       const cleaned = cleanupDuplicateSpawnedCopies();
       const rescued = rescueLegacyLaunchHistory();
+      cloudReady = true;
       setSyncStatus('ok', 'Salvo na nuvem');
+      saveLocalCache();
       if (cleaned > 0 || rescued > 0) await persistCloudNow();
     } else if (payload && typeof payload === 'object' && Array.isArray(payload.items)) {
-      items = hydrateItems(payload.items);
-      launchHistory = Array.isArray(payload.launchHistory) ? payload.launchHistory : [];
-      legacyRescuedIds = new Set(Array.isArray(payload.legacyRescuedIds) ? payload.legacyRescuedIds : []);
-      dailyCap = Math.min(8, Math.max(1, Number(payload.dailyCap) || DEFAULT_DAILY_CAP));
+      applyPayload(payload);
       const cleaned = cleanupDuplicateSpawnedCopies();
       const rescued = rescueLegacyLaunchHistory();
+      cloudReady = true;
       setSyncStatus('ok', 'Salvo na nuvem');
+      saveLocalCache();
       if (cleaned > 0 || rescued > 0) await persistCloudNow();
     } else {
       items = buildSeed();
       launchHistory = [];
+      simulados = [];
       legacyRescuedIds = new Set();
       dailyCap = DEFAULT_DAILY_CAP;
+      cloudReady = true;
       await persistCloudNow();
     }
   } catch (err) {
     console.error(err);
-    items = buildSeed();
-    launchHistory = [];
-    legacyRescuedIds = new Set();
-    dailyCap = DEFAULT_DAILY_CAP;
-    setSyncStatus('err', 'Erro na nuvem');
-    showToast('Não foi possível ler o Supabase. Verifique URL, chave e RLS.');
+    cloudReady = false;
+    const cache = loadLocalCache();
+    if (cache) {
+      applyPayload(cache);
+      setSyncStatus('err', 'Offline • cache local');
+      showToast('Nuvem indisponível: usando a cópia salva neste aparelho. Nada será sobrescrito na nuvem.');
+    } else {
+      items = buildSeed();
+      launchHistory = [];
+      simulados = [];
+      legacyRescuedIds = new Set();
+      dailyCap = DEFAULT_DAILY_CAP;
+      setSyncStatus('err', 'Erro na nuvem');
+      showToast('Não foi possível ler o Supabase. Suas alterações ficarão só neste aparelho até recarregar.');
+    }
   }
   initFilters();
   render();
 }
 
 async function persistCloudNow() {
-  if (!sb) return;
+  saveLocalCache();
+  if (!sb || !cloudReady) {
+    setSyncStatus('err', 'Offline • salvo neste aparelho');
+    return;
+  }
   setSyncStatus('saving', 'Salvando...');
   try {
-    const cloudPayload = {
-      items,
-      launchHistory,
-      legacyRescuedIds: [...legacyRescuedIds],
-      dailyCap,
-    };
+    const cloudPayload = currentPayload();
     const { error } = await sb
       .from(TABLE_NAME)
       .upsert(
@@ -804,6 +916,7 @@ async function persistCloudNow() {
       );
     if (error) throw error;
     setSyncStatus('ok', 'Salvo na nuvem');
+    saveLocalCache();
   } catch (err) {
     console.error(err);
     setSyncStatus('err', 'Falha ao salvar');
@@ -856,6 +969,7 @@ function assignPedagogicalDates(list) {
 }
 
 function applyDailyCapChange() {
+  pushUndo('mudança de ritmo diário');
   const sel = document.getElementById('dailyCapSelect');
   const nextCap = Math.min(8, Math.max(1, Number(sel?.value) || DEFAULT_DAILY_CAP));
   const prevCap = dailyCap;
@@ -873,6 +987,7 @@ function applyDailyCapChange() {
 }
 
 function rebuildPedagogicalSchedule() {
+  pushUndo('reorganização da trilha');
   assignPedagogicalDates(items);
   scheduleCloudSave();
   render();
@@ -890,6 +1005,7 @@ function stageDraftLink(id, field, value) {
   draftLinks.set(id, base);
 }
 function saveTopicLinks(id) {
+  pushUndo('salvamento de links');
   const it = items.find(x => x.id === id);
   if (!it) return;
   const qInput = document.getElementById(`qurl-${id}`);
@@ -925,17 +1041,17 @@ function initFilters() {
   const sel = document.getElementById('filterSubject');
   const names = [...new Set(items.map(x => x.subject))];
   sel.innerHTML = '<option value="ALL">Todas as matérias (' + names.length + ')</option>' +
-    names.map(n => `<option value="${n}">${n}</option>`).join('');
+    names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
 
   const launchSubj = document.getElementById('launchSubject');
   const prevSubj = launchSubj.value;
-  launchSubj.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join('');
+  launchSubj.innerHTML = names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
   if (names.includes(prevSubj)) launchSubj.value = prevSubj;
 
   const histSubj = document.getElementById('historySubjectFilter');
   const prevHist = histSubj.value || 'ALL';
   histSubj.innerHTML = '<option value="ALL">Todas as matérias</option>' +
-    names.map(n => `<option value="${n}">${n}</option>`).join('');
+    names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
   if ([...histSubj.options].some(o => o.value === prevHist)) histSubj.value = prevHist;
 
   const capSel = document.getElementById('dailyCapSelect');
@@ -949,7 +1065,7 @@ function populateLaunchTopics(selectedId = null) {
   const list = items
     .filter(x => x.subject === subj && !x.archivedCopy)
     .sort((a,b) => a.step - b.step || (a.completed ? 1 : -1));
-  topicSel.innerHTML = list.map(it => `<option value="${it.id}">[Etapa ${it.step}] ${it.topic}${it.completed ? ' (encerrado)' : ''}</option>`).join('');
+  topicSel.innerHTML = list.map(it => `<option value="${escapeHtml(it.id)}">[Etapa ${it.step}] ${escapeHtml(it.topic)}${it.completed ? ' (encerrado)' : ''}</option>`).join('');
   if (selectedId && list.some(x => x.id === selectedId)) topicSel.value = selectedId;
   syncLaunchMeta();
 }
@@ -971,7 +1087,8 @@ function syncLaunchMeta() {
   document.getElementById('launchFeitas').value = it.mode === 'new' ? 10 : 30;
   document.getElementById('launchAcertos').value = it.mode === 'new' ? 8 : 24;
 }
-function applyQuestionResultOnly(it, feitas, acertos) {
+function applyQuestionResultOnly(it, feitas, acertos, extras = {}) {
+  pushUndo('lançamento de questões');
   const pct = (acertos / feitas) * 100;
   it.doneQ += feitas;
   it.rightQ += acertos;
@@ -986,6 +1103,8 @@ function applyQuestionResultOnly(it, feitas, acertos) {
     doneQ: feitas,
     rightQ: acertos,
     pct,
+    guessedQ: Math.min(acertos, Math.max(0, Number(extras.guessedQ) || 0)),
+    note: String(extras.note || '').trim(),
     createdAt: new Date().toISOString(),
     source: 'manual',
   });
@@ -995,6 +1114,7 @@ function deleteLaunchEntry(entryId) {
   const idx = launchHistory.findIndex(h => h.id === entryId);
   if (idx === -1) return;
   const entry = launchHistory[idx];
+  pushUndo('exclusão de lançamento');
   launchHistory.splice(idx, 1);
   recalculateItemFromHistory(entry.itemId);
   scheduleCloudSave();
@@ -1007,7 +1127,12 @@ function saveInlineLaunch() {
   const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('launchAcertos').value || 0)));
   const it = items.find(x => x.id === id);
   if (!it) return;
-  const pct = applyQuestionResultOnly(it, feitas, acertos);
+  const pct = applyQuestionResultOnly(it, feitas, acertos, {
+    guessedQ: document.getElementById('launchChutes').value,
+    note: document.getElementById('launchNote').value,
+  });
+  document.getElementById('launchChutes').value = 0;
+  document.getElementById('launchNote').value = '';
   scheduleCloudSave();
   render();
   document.getElementById('launchFeedback').textContent = `Registrado (${pct.toFixed(0)}%) • Sem mover data`;
@@ -1020,8 +1145,14 @@ function handleCheckboxClick(id, checkboxEl) {
     checkboxEl.checked = false;
     openFinish(id);
   } else {
+    if (!confirm(`Reabrir "${it.topic}"?\n\nEla voltará a ficar pendente na data original e poderá ser reagendada se estiver atrasada.`)) {
+      checkboxEl.checked = true;
+      return;
+    }
+    pushUndo('reabertura de demanda');
     it.completed = false;
     it.closedAt = null;
+    it.manualLock = false;
     if (it.spawnedCopyId) {
       const copyIdx = items.findIndex(x => x.id === it.spawnedCopyId && !x.completed && (x.doneQ || 0) === 0);
       if (copyIdx !== -1) items.splice(copyIdx, 1);
@@ -1123,7 +1254,7 @@ function getWeekDays() {
   monday.setDate(base.getDate() - ((day + 6) % 7) + weekOffset * 7);
   return Array.from({length: 7}, (_, i) => {
     const dt = new Date(monday); dt.setDate(monday.getDate() + i);
-    return dt.toISOString().slice(0,10);
+    return localDateStr(dt);
   });
 }
 function badgeHtml(it) {
@@ -1137,34 +1268,55 @@ function badgeHtml(it) {
 }
 function rescheduleOverdue() {
   const today = todayOffset(0);
+  // Clicar neste botão é uma ordem explícita: reagenda TODOS os atrasados
+  // visíveis em vermelho, inclusive os que estavam travados (manualLock),
+  // por exemplo uma demanda encerrada e depois reaberta.
   const overdue = items
-    .filter(it => !it.completed && !it.archivedCopy && !it.manualLock && it.nextDate < today)
+    .filter(it => isOverdueItem(it, today))
     .sort((a, b) => priorityScore(b) - priorityScore(a) || (a.step - b.step));
   if (!overdue.length) { showToast('Nenhum assunto atrasado para reagendar.'); return; }
+  pushUndo('reagendamento de atrasados');
 
+  const overdueIds = new Set(overdue.map(it => it.id));
   const loadByDay = {};
   const subjectsByDay = {};
-  items.filter(it => !it.completed && !it.archivedCopy).forEach(it => {
-    loadByDay[it.nextDate] = (loadByDay[it.nextDate] || 0) + 1;
-    (subjectsByDay[it.nextDate] ||= new Set()).add(it.subject);
-  });
+  items
+    .filter(it => !it.completed && !it.archivedCopy && !overdueIds.has(it.id))
+    .forEach(it => {
+      loadByDay[it.nextDate] = (loadByDay[it.nextDate] || 0) + 1;
+      (subjectsByDay[it.nextDate] ||= new Set()).add(it.subject);
+    });
+
+  const moved = [];
   overdue.forEach(it => {
-    let bestOffset = 0, bestScore = Infinity;
-    for (let offset = 0; offset <= 30; offset++) {
+    let target = null;
+    // Primeiro procura o dia mais próximo com vaga e sem a mesma matéria.
+    for (let offset = 0; offset <= 60 && !target; offset++) {
       const dateStr = todayOffset(offset);
       const count = loadByDay[dateStr] || 0;
-      const capPenalty = count >= dailyCap ? (count - dailyCap + 1) * 4.5 : 0;
-      const sameSubjectPenalty = subjectsByDay[dateStr]?.has(it.subject) ? 2.5 : 0;
-      const score = count * 1.4 + capPenalty + sameSubjectPenalty + offset * 0.08;
-      if (score < bestScore) { bestScore = score; bestOffset = offset; }
+      if (count < dailyCap && !subjectsByDay[dateStr]?.has(it.subject)) target = dateStr;
     }
-    const target = todayOffset(bestOffset);
+    // Se não houver vaga ideal, aceita o dia mais próximo com vaga.
+    for (let offset = 0; offset <= 60 && !target; offset++) {
+      const dateStr = todayOffset(offset);
+      if ((loadByDay[dateStr] || 0) < dailyCap) target = dateStr;
+    }
+    if (!target) target = todayOffset(60);
+
+    const from = it.nextDate;
     it.nextDate = target;
+    it.manualLock = false;
     loadByDay[target] = (loadByDay[target] || 0) + 1;
     (subjectsByDay[target] ||= new Set()).add(it.subject);
+    moved.push(`${it.subject}: ${from} → ${target}`);
   });
+
   scheduleCloudSave(); render();
-  showToast(`${overdue.length} atrasado(s) reagendado(s) com inteligência.`);
+  showToast(
+    overdue.length === 1
+      ? `1 atrasado reagendado: ${moved[0]}.`
+      : `${overdue.length} atrasados reagendados a partir de hoje, respeitando o limite de ${dailyCap}/dia.`
+  );
 }
 function render() {
   const remainingExam = daysUntilExam();
@@ -1174,10 +1326,12 @@ function render() {
   }
 
   const today = todayOffset(0);
-  const overdueCount = items.filter(it => !it.completed && !it.archivedCopy && it.nextDate < today).length;
+  const overdueCount = items.filter(it => isOverdueItem(it, today)).length;
   const pill = document.getElementById('overduePill');
   pill.textContent = overdueCount ? `${overdueCount} atrasados` : '0 atrasados';
   pill.classList.toggle('ok', overdueCount === 0);
+  const rescheduleBtn = document.getElementById('btnRescheduleOverdue');
+  if (rescheduleBtn) rescheduleBtn.disabled = overdueCount === 0;
 
   const days = getWeekDays();
   document.getElementById('weekLabel').textContent = `${days[0]} até ${days[6]}`;
@@ -1189,26 +1343,27 @@ function render() {
   items.forEach(it => {
     if (!days.includes(it.nextDate)) return;
     if (!it.completed && !it.archivedCopy) totalByDay[it.nextDate]++;
-    if (onlyOverdue && (it.completed || it.archivedCopy || it.nextDate >= today)) return;
+    if (onlyOverdue && !isOverdueItem(it, today)) return;
     perDay[it.nextDate].push(it);
   });
   days.forEach(d => perDay[d].sort((a, b) => (a.completed === b.completed ? priorityScore(b) - priorityScore(a) : (a.completed ? 1 : -1))));
 
   days.forEach(d => {
     const card = document.createElement('div');
-    card.className = 'day-card';
+    card.className = 'day-card' + (d === today ? ' today-card' : '');
     card.ondragover = e => { e.preventDefault(); card.classList.add('drag-over'); };
     card.ondragleave = () => card.classList.remove('drag-over');
     card.ondrop = e => { e.preventDefault(); card.classList.remove('drag-over'); moveToDate(e.dataTransfer.getData('text/plain'), d, true); };
     const label = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
     const totalCount = totalByDay[d];
-    const shownCount = perDay[d].filter(x => !x.completed && !x.archivedCopy).length;
+    const shownCount = perDay[d].filter(x => isOpenDemand(x)).length;
+    const reviewCount = perDay[d].filter(x => isOpenDemand(x) && x.archivedCopy).length;
     const capClass = totalCount > dailyCap ? 'cap-over' : '';
-    const countLabel = onlyOverdue ? `${shownCount}/${totalCount}` : `${totalCount}/${dailyCap}`;
-    card.innerHTML = `<div class="day-head"><strong>${label}</strong><span class="${capClass}">${countLabel}</span></div>`;
+    const countLabel = onlyOverdue ? `${shownCount} atrasado(s)` : `${totalCount}/${dailyCap}${reviewCount ? ` + ${reviewCount} rev.` : ''}`;
+    card.innerHTML = `<div class="day-head"><strong>${label}${d === today ? ' <span class="today-tag">• hoje</span>' : ''}</strong><span class="${capClass}">${countLabel}</span></div>`;
 
     perDay[d].forEach(it => {
-      const isOverdue = !it.completed && !it.archivedCopy && it.nextDate < today;
+      const isOverdue = isOverdueItem(it, today);
       const el = document.createElement('div');
       const classes = ['item'];
       if (it.mode === 'review' && !it.completed) classes.push('review-item');
@@ -1229,7 +1384,9 @@ function render() {
           <button class="btn-q-link ${it.questionsUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'questions')">Realizar questões</button>
           <button class="btn-lesson-link ${it.lessonUrl ? '' : 'disabled-link'}" onclick="openTopicUrl('${it.id}', 'lesson')">Ver aula</button>
           <button class="btn-add-q" onclick="openQuestions('${it.id}')">+ Questões</button>
-          ${it.completed ? '' : `<button class="btn-finish-item" onclick="openFinish('${it.id}')">Finalizar</button>`}
+          ${it.completed ? '' : `<button class="btn-finish-item" onclick="openFinish('${it.id}')">Finalizar</button>
+          <button onclick="moveTomorrow('${it.id}')">Amanhã</button>
+          <button onclick="moveNextSlot('${it.id}')">Próxima vaga</button>`}
         </div>
       `;
       card.appendChild(el);
@@ -1345,7 +1502,22 @@ function renderEdital() {
 }
 function moveToDate(id, dateStr, lock) {
   const it = items.find(x => x.id === id); if (!it) return;
+  pushUndo('mudança de data');
   it.nextDate = dateStr; it.manualLock = !!lock; scheduleCloudSave(); render();
+  showToast(`"${it.topic}" movido para ${dateStr}.`);
+}
+function moveTomorrow(id) { moveToDate(id, todayOffset(1), true); }
+function moveNextSlot(id) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  for (let offset = 1; offset <= 60; offset++) {
+    const dateStr = todayOffset(offset);
+    const dayItems = items.filter(x => x.id !== id && isOpenDemand(x) && !x.archivedCopy && x.nextDate === dateStr);
+    if (dayItems.length < dailyCap && !dayItems.some(x => x.subject === it.subject)) {
+      moveToDate(id, dateStr, false);
+      return;
+    }
+  }
+  showToast('Não encontrei vaga nos próximos 60 dias.');
 }
 function openQuestions(id) {
   activeId = id; const it = items.find(x => x.id === id);
@@ -1359,7 +1531,12 @@ function saveQuestions() {
   const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('qAcertos').value || 0)));
   const it = items.find(x => x.id === activeId);
   if (!it) return;
-  applyQuestionResultOnly(it, feitas, acertos);
+  applyQuestionResultOnly(it, feitas, acertos, {
+    guessedQ: document.getElementById('qChutes').value,
+    note: document.getElementById('qNote').value,
+  });
+  document.getElementById('qChutes').value = 0;
+  document.getElementById('qNote').value = '';
   scheduleCloudSave();
   closeModal('modalQuestoes');
   render();
@@ -1430,6 +1607,7 @@ function finishChoice(choice) {
     : 1;
   const targetDate = todayOffset(daysAhead);
 
+  pushUndo('finalização de demanda');
   it.completed = true;
   it.closedAt = new Date().toISOString();
   it.manualLock = true;
@@ -1453,6 +1631,7 @@ function reviewFinishChoice(action) {
   const agg = getTopicAggregatedStats(baseId);
   const pct = agg.effectivePct ?? calcEffectivePct(it);
 
+  pushUndo('encerramento de revisão');
   it.completed = true;
   it.closedAt = new Date().toISOString();
   it.manualLock = true;
@@ -1491,7 +1670,7 @@ function renderLaunchHistory() {
   const sorted = [...launchHistory].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const filtered = sorted.filter(h => {
     if (fSubj !== 'ALL' && h.subject !== fSubj) return false;
-    if (q && !(`${h.subject} ${h.topic}`.toLowerCase().includes(q))) return false;
+    if (q && !(`${h.subject} ${h.topic} ${h.note || ''}`.toLowerCase().includes(q))) return false;
     return true;
   });
 
@@ -1512,7 +1691,8 @@ function renderLaunchHistory() {
       <div class="history-row">
         <div class="history-main">
           <div><strong>${escapeHtml(h.subject)}</strong> • <span>${escapeHtml(h.topic)}</span></div>
-          <div class="muted">${formatDateTime(h.createdAt)}</div>
+          <div class="muted">${formatDateTime(h.createdAt)}${h.guessedQ ? ` • ${h.guessedQ} no chute` : ''}</div>
+          ${h.note ? `<div>📝 ${escapeHtml(h.note)}</div>` : ''}
         </div>
         <div class="history-meta">
           ${tag}
@@ -1522,6 +1702,107 @@ function renderLaunchHistory() {
       </div>
     `;
   }).join('');
+}
+function setPerfPeriod(value) {
+  perfPeriodDays = Number(value) || 0;
+  renderPeriodPerformance();
+}
+function periodEntries(days, shiftPeriods = 0) {
+  if (!days) return shiftPeriods ? [] : [...launchHistory];
+  const end = new Date(); end.setHours(23,59,59,999);
+  end.setDate(end.getDate() - days * shiftPeriods);
+  const start = new Date(end); start.setHours(0,0,0,0);
+  start.setDate(start.getDate() - (days - 1));
+  return launchHistory.filter(h => {
+    const d = new Date(h.createdAt);
+    return d >= start && d <= end;
+  });
+}
+function summarizeEntries(entries) {
+  const bySubj = {};
+  entries.forEach(h => {
+    const e = (bySubj[h.subject] ||= { subject: h.subject, doneQ: 0, rightQ: 0, guessedQ: 0 });
+    e.doneQ += Number(h.doneQ) || 0;
+    e.rightQ += Number(h.rightQ) || 0;
+    e.guessedQ += Number(h.guessedQ) || 0;
+  });
+  return Object.values(bySubj).map(e => ({ ...e, pct: e.doneQ ? (e.rightQ / e.doneQ) * 100 : null }));
+}
+function renderPeriodPerformance() {
+  const el = document.getElementById('periodPerfList');
+  if (!el) return;
+  const current = summarizeEntries(periodEntries(perfPeriodDays));
+  const previous = Object.fromEntries(summarizeEntries(periodEntries(perfPeriodDays, 1)).map(e => [e.subject, e]));
+  if (!current.length) {
+    el.innerHTML = '<div class="muted">Nenhum lançamento neste período ainda.</div>';
+    return;
+  }
+  const totalDone = current.reduce((sum, e) => sum + e.doneQ, 0);
+  const totalRight = current.reduce((sum, e) => sum + e.rightQ, 0);
+  const totalGuessed = current.reduce((sum, e) => sum + e.guessedQ, 0);
+  const rows = current.sort((a, b) => (a.pct ?? 999) - (b.pct ?? 999)).map(e => {
+    const prev = previous[e.subject];
+    const delta = prev?.pct != null && e.pct != null ? e.pct - prev.pct : null;
+    const deltaTxt = delta == null ? '' : ` <span class="muted">(${delta >= 0 ? '+' : ''}${delta.toFixed(0)} p.p. vs. período anterior)</span>`;
+    return `<div class="subj-perf-row"><div class="subj-perf-top">
+      <div><strong>${escapeHtml(e.subject)}</strong>${deltaTxt}</div>
+      <div><span class="muted">${e.rightQ}/${e.doneQ}${e.guessedQ ? ` • ${e.guessedQ} chute(s)` : ''}</span>
+      <strong style="margin-left:6px;">${e.pct == null ? '—' : e.pct.toFixed(1) + '%'}</strong></div></div>
+      <div class="bar-wrap"><div class="bar-fill ${barColorClass(e.pct)}" style="width:${e.pct == null ? 0 : Math.min(100, Math.round(e.pct))}%"></div></div></div>`;
+  }).join('');
+  el.innerHTML = `<p class="muted">Total do período: <strong>${totalRight}/${totalDone} (${totalDone ? ((totalRight / totalDone) * 100).toFixed(1) : '0.0'}%)</strong>${totalGuessed ? ` • ${totalGuessed} acerto(s) no chute` : ''}</p>${rows}`;
+}
+function saveSimulado() {
+  const feitas = Math.max(1, Number(document.getElementById('simFeitas').value || 0));
+  const acertos = Math.min(feitas, Math.max(0, Number(document.getElementById('simAcertos').value || 0)));
+  pushUndo('registro de simulado');
+  simulados.unshift({
+    id: generateId('simulado'), doneQ: feitas, rightQ: acertos,
+    pct: (acertos / feitas) * 100,
+    note: document.getElementById('simNote').value.trim(),
+    createdAt: new Date().toISOString(),
+  });
+  document.getElementById('simNote').value = '';
+  scheduleCloudSave(); render();
+  showToast(`Simulado registrado: ${acertos}/${feitas} (${((acertos / feitas) * 100).toFixed(1)}%).`);
+}
+function renderSimulados() {
+  const el = document.getElementById('simuladoList');
+  if (!el) return;
+  if (!simulados.length) { el.innerHTML = '<div class="muted">Nenhum simulado registrado ainda.</div>'; return; }
+  const avg = simulados.reduce((sum, x) => sum + x.pct, 0) / simulados.length;
+  el.innerHTML = `<p class="muted">${simulados.length} simulado(s) • média ${avg.toFixed(1)}% • último ${simulados[0].pct.toFixed(1)}%</p>` +
+    simulados.slice(0, 5).map(x => `<div class="history-row"><div class="history-main">
+      <div><strong>${x.rightQ}/${x.doneQ} (${x.pct.toFixed(1)}%)</strong></div>
+      <div class="muted">${formatDateTime(x.createdAt)}${x.note ? ` • ${escapeHtml(x.note)}` : ''}</div></div></div>`).join('');
+}
+function exportWeeklyReport() {
+  const week = summarizeEntries(periodEntries(7)).sort((a, b) => (a.pct ?? 999) - (b.pct ?? 999));
+  const overdue = items.filter(it => isOverdueItem(it));
+  const upcoming = items.filter(it => isOpenDemand(it) && it.nextDate >= todayOffset(0) && it.nextDate <= todayOffset(6))
+    .sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  const notes = periodEntries(7).filter(h => h.note);
+  const lines = [
+    `# PC-PE Foco — relatório semanal (${todayOffset(-6)} a ${todayOffset(0)})`, '',
+    `Prova em ${EXAM_DATE} (${daysUntilExam()} dias).`, '',
+    '## Desempenho dos últimos 7 dias',
+    ...(week.length ? week.map(e => `- ${e.subject}: ${e.rightQ}/${e.doneQ} (${e.pct.toFixed(1)}%)${e.guessedQ ? `, ${e.guessedQ} no chute` : ''}`) : ['- Sem lançamentos.']),
+    '', '## Atrasados',
+    ...(overdue.length ? overdue.map(it => `- ${it.nextDate} — ${it.subject}: ${it.topic}`) : ['- Nenhum.']),
+    '', '## Próximos 7 dias',
+    ...(upcoming.length ? upcoming.map(it => `- ${it.nextDate} — ${it.subject}: ${it.topic}`) : ['- Nada agendado.']),
+    '', '## Regras aprendidas na semana',
+    ...(notes.length ? notes.map(h => `- ${h.subject}: ${h.note}`) : ['- Nenhuma anotação.']),
+    '', '## Simulados',
+    ...(simulados.length ? simulados.slice(0, 5).map(x => `- ${formatDateTime(x.createdAt)}: ${x.rightQ}/${x.doneQ} (${x.pct.toFixed(1)}%)`) : ['- Nenhum simulado registrado.']),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `pc-pe-foco-relatorio-${todayOffset(0)}.md`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+  showToast('Relatório semanal exportado.');
 }
 function renderPerformance() {
   const objItems = items.filter(x => x.objective);
@@ -1563,8 +1844,54 @@ function renderPerformance() {
   const capSel = document.getElementById('dailyCapSelect');
   if (capSel) capSel.value = String(dailyCap);
 
+  renderPeriodPerformance();
+  renderSimulados();
   renderLaunchHistory();
   syncLaunchMeta();
+  updateUndoButton();
+}
+
+function exportBackup() {
+  const payload = {
+    app: 'pc-pe-foco',
+    exportedAt: new Date().toISOString(),
+    ...currentPayload(),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `pc-pe-foco-backup-${todayOffset(0)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast('Backup exportado. Guarde esse arquivo em local seguro.');
+}
+
+async function importBackup(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const payload = JSON.parse(await file.text());
+    const importedItems = Array.isArray(payload) ? payload : payload.items;
+    if (!Array.isArray(importedItems) || !importedItems.length) {
+      showToast('Arquivo inválido: nenhum item encontrado no backup.');
+      return;
+    }
+    if (!confirm(`Importar backup com ${importedItems.length} itens?\n\nIsso substituirá os dados atuais e salvará na nuvem.`)) return;
+    pushUndo('importação de backup');
+    applyPayload(Array.isArray(payload) ? { items: payload } : payload);
+    cleanupDuplicateSpawnedCopies();
+    initFilters();
+    await persistCloudNow();
+    render();
+    showToast('Backup importado e salvo na nuvem.');
+  } catch (err) {
+    console.error(err);
+    showToast('Não foi possível importar esse arquivo. Confira se é um backup válido.');
+  }
 }
 
 loadCloudState();
